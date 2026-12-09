@@ -56,6 +56,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `NSNumber.compareTo` treated distinct numbers as equal when they had the same `double` value,
   such as the integers 2^53 and 2^53 + 1, or the integer 1 and the real number 1.0. An ordered
   `NSSet` kept only one of them. Numbers are now ordered by value, then by type.
+- UTF-8 strings in binary property lists (object type 0x7) were cut off when they
+  contained characters encoded in three or four bytes, because every multi-byte character was
+  counted as two bytes. Overlong encodings, surrogates and values beyond U+10FFFF are no longer
+  accepted as characters of such a string.
 
 ## [1.31.0] - 2026-10-07
 

@@ -17,6 +17,7 @@ import com.dd.plist.PropertyListParser;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import org.junit.jupiter.api.Test;
 
@@ -163,6 +164,38 @@ public class BinaryPropertyListParserTest {
   }
 
   @Test
+  public void parse_canParseUtf8StringWithThreeAndFourByteCharacters() throws Exception {
+    // The first and last code point of every well-formed byte sequence range (U+0080, U+07FF,
+    // U+0800, U+D7FF, U+E000, U+FFFF, U+10000, U+10FFFF), followed by a byte that is not part of
+    // the string
+    String text = "a\u0080\u07FF\u0800\uD7FF\uE000\uFFFF\uD800\uDC00\uDBFF\uDFFF";
+    byte[] plist =
+        buildSingleObjectPlist(
+            0x7,
+            new byte[] {0x10},
+            new byte[] {(byte) text.codePointCount(0, text.length())},
+            (text + "Z").getBytes(StandardCharsets.UTF_8));
+    assertThat(BinaryPropertyListParser.parse(plist).toString(), is(text));
+  }
+
+  @Test
+  public void parse_usesDeclaredLengthAsByteLengthForIllFormedUtf8String() throws Exception {
+    byte[][] illFormedSequences = {
+      {(byte) 0xC0, (byte) 0x80}, // overlong encoding of U+0000
+      {(byte) 0xE0, (byte) 0x9F, (byte) 0xBF}, // overlong encoding of U+07FF
+      {(byte) 0xED, (byte) 0xA0, (byte) 0x80}, // UTF-16 surrogate U+D800
+      {(byte) 0xF0, (byte) 0x8F, (byte) 0xBF, (byte) 0xBF}, // overlong encoding of U+FFFF
+      {(byte) 0xF4, (byte) 0x90, (byte) 0x80, (byte) 0x80}, // U+110000
+      {(byte) 0xF5, (byte) 0x80, (byte) 0x80, (byte) 0x80}, // lead byte beyond U+10FFFF
+    };
+    for (byte[] sequence : illFormedSequences) {
+      byte[] plist = buildSingleObjectPlist(0x7, new byte[] {0x10}, new byte[] {1}, sequence);
+      // Only the lead byte is read, which is decoded as the replacement character
+      assertThat(BinaryPropertyListParser.parse(plist).toString(), is("\uFFFD"));
+    }
+  }
+
+  @Test
   public void parse_validatesSetLength() throws Exception {
     byte[] plist = buildSingleObjectPlist(0xC, INT4, HUGE_POSITIVE_4);
     PropertyListFormatException ex =
@@ -250,12 +283,18 @@ public class BinaryPropertyListParserTest {
 
   private static byte[] buildSingleObjectPlist(
       int typeNibble, byte[] lengthMarker, byte[] lengthValue) throws IOException {
+    // 16 bytes of padding, so a plausible data region exists
+    return buildSingleObjectPlist(typeNibble, lengthMarker, lengthValue, new byte[16]);
+  }
+
+  private static byte[] buildSingleObjectPlist(
+      int typeNibble, byte[] lengthMarker, byte[] lengthValue, byte[] content) throws IOException {
     ByteArrayOutputStream bos = new ByteArrayOutputStream();
     bos.write(HEADER); // header (offsets 0..7)
     bos.write((typeNibble << 4) | 0x0F); // object marker with extended length (offset 8)
     bos.write(lengthMarker); // integer type marker for the length
     bos.write(lengthValue); // the declared length
-    bos.write(new byte[16]); // padding, so a plausible data region exists
+    bos.write(content);
     int offsetTableOffset = bos.size();
     bos.write(0x08); // offset table: object 0 lives at offset 8
     byte[] trailer = new byte[32];

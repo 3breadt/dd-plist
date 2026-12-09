@@ -410,8 +410,7 @@ public final class BinaryPropertyListParser {
           break;
         case UTF16_STRING_TYPE:
           // UTF-16 characters can have variable length, but the Core Foundation reference
-          // implementation
-          // assumes 2 byte characters, thus only covering the Basic Multilingual Plane
+          // implementation assumes 2 byte characters, thus only covering the BMP
           result =
               this.parseString(
                   offset,
@@ -421,8 +420,7 @@ public final class BinaryPropertyListParser {
           break;
         case UTF8_STRING_TYPE:
           // UTF-8 characters can have variable length, so we need to calculate the byte length
-          // dynamically
-          // by reading the UTF-8 characters one by one
+          // dynamically by reading the UTF-8 characters one by one
           result =
               this.parseString(
                   offset, objInfo, this::calculateUtf8StringLength, StandardCharsets.UTF_8.name());
@@ -689,28 +687,37 @@ public final class BinaryPropertyListParser {
         return numCharacters;
       }
 
-      int currentByte = this.bytes[tempOffset];
-      if ((currentByte & 0x80) != 0x80) {
+      int leadByte = this.bytes[tempOffset] & 0xFF;
+      if (leadByte < 0x80) {
         length++;
       } else {
-        int n = 0;
-        if ((currentByte & 0xC0) == 0x80) {
-          // Unexpected continuation mark, fall back
-          return numCharacters;
-        } else if ((currentByte & 0xE0) == 0xC0) {
+        // Well-formed UTF-8 byte sequences, see table 3-7 of the Unicode standard
+        int n;
+        if (leadByte >= 0xC2 && leadByte <= 0xDF) {
           n = 1;
-        } else if ((currentByte & 0xF0) == 0xE0) {
+        } else if (leadByte >= 0xE0 && leadByte <= 0xEF) {
           n = 2;
-        } else if ((currentByte & 0xF8) == 0xF0) {
+        } else if (leadByte >= 0xF0 && leadByte <= 0xF4) {
           n = 3;
+        } else {
+          // Continuation byte, overlong encoding (C0, C1) or beyond U+10FFFF (F5..FF), fall back
+          return numCharacters;
         }
 
-        if (this.hasUtf8Sequence(tempOffset, n)) {
-          length += 2;
-        } else {
+        if (!this.hasUtf8Sequence(tempOffset, n)) {
           // Invalid sequence, fall back
           return numCharacters;
         }
+
+        int secondByte = this.bytes[tempOffset + 1] & 0xFF;
+        if ((leadByte == 0xE0 && secondByte < 0xA0) // overlong encoding
+            || (leadByte == 0xED && secondByte > 0x9F) // UTF-16 surrogate
+            || (leadByte == 0xF0 && secondByte < 0x90) // overlong encoding
+            || (leadByte == 0xF4 && secondByte > 0x8F)) { // beyond U+10FFFF
+          return numCharacters;
+        }
+
+        length += n + 1;
       }
     }
 
