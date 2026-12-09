@@ -24,9 +24,7 @@ package com.dd.plist;
 
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
-import java.nio.charset.CharsetEncoder;
+import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Objects;
@@ -40,8 +38,6 @@ import java.util.Scanner;
  *     target="_blank">Foundation NSString documentation</a>
  */
 public class NSString extends NSObject {
-  private static CharsetEncoder asciiEncoder, utf16beEncoder;
-
   private String content;
 
   /**
@@ -248,28 +244,38 @@ public class NSString extends NSObject {
 
   @Override
   public void toBinary(BinaryPropertyListWriter out) throws IOException {
-    CharBuffer charBuf = CharBuffer.wrap(this.content);
-    int kind;
-    ByteBuffer byteBuf;
-    synchronized (NSString.class) {
-      if (asciiEncoder == null) asciiEncoder = StandardCharsets.US_ASCII.newEncoder();
-      else asciiEncoder.reset();
+    String text = this.content;
+    int length = text.length();
+    int i = 0;
+    while (i < length && text.charAt(i) < 0x80) {
+      i++;
+    }
 
-      if (asciiEncoder.canEncode(charBuf)) {
-        kind = 0x5; // standard ASCII
-        byteBuf = asciiEncoder.encode(charBuf);
-      } else {
-        if (utf16beEncoder == null) utf16beEncoder = StandardCharsets.UTF_16BE.newEncoder();
-        else utf16beEncoder.reset();
+    if (i == length) {
+      out.writeIntHeader(0x5, length); // standard ASCII
+      // All characters are ASCII, for which ISO-8859-1 has the same bytes
+      out.write(text.getBytes(StandardCharsets.ISO_8859_1));
+      return;
+    }
 
-        kind = 0x6; // UTF-16-BE
-        byteBuf = utf16beEncoder.encode(charBuf);
+    // A surrogate without its counterpart cannot be encoded
+    for (; i < length; i++) {
+      char c = text.charAt(i);
+      if (Character.isSurrogate(c)) {
+        if (Character.isLowSurrogate(c)
+            || i + 1 == length
+            || !Character.isLowSurrogate(text.charAt(i + 1))) {
+          throw new MalformedInputException(1);
+        }
+
+        i++;
       }
     }
-    byte[] bytes = new byte[byteBuf.remaining()];
-    byteBuf.get(bytes);
-    out.writeIntHeader(kind, this.content.length());
-    out.write(bytes);
+
+    out.writeIntHeader(0x6, length); // UTF-16-BE
+    for (i = 0; i < length; i++) {
+      out.writeBytes(text.charAt(i), 2);
+    }
   }
 
   @Override

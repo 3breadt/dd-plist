@@ -23,13 +23,12 @@
 
 package com.dd.plist;
 
-import java.io.BufferedOutputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -48,11 +47,19 @@ public final class BinaryPropertyListWriter {
 
   private int version = VERSION_00;
 
-  // raw output stream to result file
+  // The buffer does not grow beyond this size when there is an output stream to write it to
+  private static final int MAX_STREAM_BUFFER_SIZE = 65536;
+  private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
+
+  // output stream to the result file, or null if the property list is only written to the buffer
   private final OutputStream out;
 
-  // # of bytes written so far
-  private long count;
+  // bytes that have not been written to the output stream yet
+  private byte[] buffer = new byte[512];
+  private int position;
+
+  // # of bytes written to the output stream so far
+  private long flushed;
 
   // map from object to its ID
   private final Map<NSObject, Integer> idMap = new LinkedHashMap<>();
@@ -61,12 +68,13 @@ public final class BinaryPropertyListWriter {
   /**
    * Creates a new binary property list writer
    *
-   * @param outStr The output stream into which the binary property list will be written
+   * @param outStr The output stream into which the binary property list will be written, or {@code
+   *     null} to keep it in the writer's buffer.
    * @param version The binary property list format version.
    */
   BinaryPropertyListWriter(OutputStream outStr, int version) {
     this.version = version;
-    this.out = new BufferedOutputStream(outStr);
+    this.out = outStr;
   }
 
   /**
@@ -191,6 +199,26 @@ public final class BinaryPropertyListWriter {
     Objects.requireNonNull(root, "The root object is null.");
     Objects.requireNonNull(out, "The output stream is null.");
 
+    writeWithNewWriter(root, out);
+  }
+
+  /**
+   * Writes a binary plist serialization of the given object as the root into a byte array.
+   *
+   * @param root The root object of the property list
+   * @return The byte array containing the serialized property list
+   * @throws IOException If an I/O error occurs while writing to the stream or the object structure
+   *     contains data that cannot be saved.
+   */
+  public static byte[] writeToArray(NSObject root) throws IOException {
+    Objects.requireNonNull(root, "The root object is null.");
+
+    BinaryPropertyListWriter w = writeWithNewWriter(root, null);
+    return Arrays.copyOf(w.buffer, w.position);
+  }
+
+  private static BinaryPropertyListWriter writeWithNewWriter(NSObject root, OutputStream out)
+      throws IOException {
     int minVersion = getMinimumRequiredVersion(root);
     if (minVersion > VERSION_00) {
       String versionString =
@@ -206,20 +234,7 @@ public final class BinaryPropertyListWriter {
 
     BinaryPropertyListWriter w = new BinaryPropertyListWriter(out, minVersion);
     w.write(root);
-  }
-
-  /**
-   * Writes a binary plist serialization of the given object as the root into a byte array.
-   *
-   * @param root The root object of the property list
-   * @return The byte array containing the serialized property list
-   * @throws IOException If an I/O error occurs while writing to the stream or the object structure
-   *     contains data that cannot be saved.
-   */
-  public static byte[] writeToArray(NSObject root) throws IOException {
-    ByteArrayOutputStream bout = new ByteArrayOutputStream();
-    write(bout, root);
-    return bout.toByteArray();
+    return w;
   }
 
   void write(NSObject root) throws IOException {
@@ -264,7 +279,7 @@ public final class BinaryPropertyListWriter {
     for (Map.Entry<NSObject, Integer> entry : this.idMap.entrySet()) {
       NSObject obj = entry.getKey();
       int id = entry.getValue();
-      offsets[id] = this.count;
+      offsets[id] = this.flushed + this.position;
       if (obj == null) {
         this.write(0x00);
       } else {
@@ -273,8 +288,8 @@ public final class BinaryPropertyListWriter {
     }
 
     // write offset table
-    long offsetTableOffset = this.count;
-    int offsetSizeInBytes = this.computeOffsetSizeInBytes(this.count);
+    long offsetTableOffset = this.flushed + this.position;
+    int offsetSizeInBytes = this.computeOffsetSizeInBytes(offsetTableOffset);
     for (long offset : offsets) {
       this.writeBytes(offset, offsetSizeInBytes);
     }
@@ -295,7 +310,10 @@ public final class BinaryPropertyListWriter {
       this.writeLong(offsetTableOffset);
     }
 
-    this.out.flush();
+    if (this.out != null) {
+      this.flushBuffer();
+      this.out.flush();
+    }
   }
 
   void assignID(NSObject obj) {
@@ -341,20 +359,70 @@ public final class BinaryPropertyListWriter {
   }
 
   void write(int b) throws IOException {
-    this.out.write(b);
-    this.count++;
+    if (this.position == this.buffer.length) {
+      this.makeRoom(1);
+    }
+
+    this.buffer[this.position++] = (byte) b;
   }
 
   void write(byte[] bytes) throws IOException {
-    this.out.write(bytes);
-    this.count += bytes.length;
+    if (bytes.length > this.buffer.length - this.position) {
+      if (this.out != null && bytes.length >= MAX_STREAM_BUFFER_SIZE) {
+        // Too large for the buffer, write it to the output stream without copying it
+        this.flushBuffer();
+        this.out.write(bytes);
+        this.flushed += bytes.length;
+        return;
+      }
+
+      this.makeRoom(bytes.length);
+    }
+
+    System.arraycopy(bytes, 0, this.buffer, this.position, bytes.length);
+    this.position += bytes.length;
   }
 
   void writeBytes(long value, int bytes) throws IOException {
+    if (bytes > this.buffer.length - this.position) {
+      this.makeRoom(bytes);
+    }
+
     // write low-order bytes big-endian style
     for (int i = bytes - 1; i >= 0; i--) {
-      this.write((int) (value >> (8 * i)));
+      this.buffer[this.position++] = (byte) (value >> (8 * i));
     }
+  }
+
+  /**
+   * Makes room in the buffer by growing it or, once it has its maximum size for an output stream,
+   * by writing its content to the output stream.
+   *
+   * @param length The number of bytes that must fit into the buffer. If there is an output stream,
+   *     at most {@link #MAX_STREAM_BUFFER_SIZE}.
+   */
+  private void makeRoom(int length) throws IOException {
+    long required = (long) this.position + length;
+    if (this.out != null && required > MAX_STREAM_BUFFER_SIZE) {
+      this.flushBuffer();
+      required = length;
+    }
+
+    if (required > this.buffer.length) {
+      if (required > MAX_ARRAY_SIZE) {
+        throw new OutOfMemoryError("The property list does not fit into a byte array.");
+      }
+
+      long maxSize = this.out != null ? MAX_STREAM_BUFFER_SIZE : MAX_ARRAY_SIZE;
+      long newSize = Math.min(Math.max(required, 2L * this.buffer.length), maxSize);
+      this.buffer = Arrays.copyOf(this.buffer, (int) newSize);
+    }
+  }
+
+  private void flushBuffer() throws IOException {
+    this.out.write(this.buffer, 0, this.position);
+    this.flushed += this.position;
+    this.position = 0;
   }
 
   void writeID(int id) throws IOException {

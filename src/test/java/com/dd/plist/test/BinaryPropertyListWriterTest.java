@@ -1,12 +1,22 @@
 package com.dd.plist.test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.dd.plist.BinaryPropertyListParser;
 import com.dd.plist.BinaryPropertyListWriter;
+import com.dd.plist.NSArray;
+import com.dd.plist.NSData;
 import com.dd.plist.NSObject;
+import com.dd.plist.NSString;
 import com.dd.plist.PropertyListParser;
 import com.dd.plist.XMLPropertyListParser;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -23,5 +33,45 @@ public class BinaryPropertyListWriterTest {
     BinaryPropertyListWriter.write(x, new File("test-files/out-testBinary.plist"));
     NSObject y = PropertyListParser.parse(new File("test-files/out-testBinary.plist"));
     assertEquals(x, y);
+  }
+
+  /** The output is larger than the writer's buffer and has data objects around the buffer size. */
+  @Test
+  public void write_writesTheSameBytesToStreamAndArray() throws Exception {
+    NSArray root = new NSArray(2000 + 6);
+    for (int i = 0; i < 2000; i++) {
+      root.setValue(
+          i, new NSString(i % 3 == 0 ? "Zeichenkette \u00e4 \ud83d\ude00 " + i : "string " + i));
+    }
+
+    int[] dataLengths = {65535, 65536, 65537, 200000, 0, 300};
+    for (int i = 0; i < dataLengths.length; i++) {
+      byte[] data = new byte[dataLengths[i]];
+      Arrays.fill(data, (byte) (i + 1));
+      root.setValue(2000 + i, new NSData(data));
+    }
+
+    byte[] array = BinaryPropertyListWriter.writeToArray(root);
+    ByteArrayOutputStream stream = new ByteArrayOutputStream();
+    BinaryPropertyListWriter.write(root, stream);
+
+    assertArrayEquals(array, stream.toByteArray());
+    assertEquals(root, BinaryPropertyListParser.parse(array));
+  }
+
+  @Test
+  public void write_flushesTheGivenStream() throws Exception {
+    ByteArrayOutputStream target = new ByteArrayOutputStream();
+    BinaryPropertyListWriter.write(new NSString("text"), new BufferedOutputStream(target));
+
+    assertEquals(new NSString("text"), BinaryPropertyListParser.parse(target.toByteArray()));
+  }
+
+  @Test
+  public void write_rejectsStringsWithUnpairedSurrogates() {
+    for (String text : new String[] {"a\ud83d", "\u00e4\ud83db", "\u00e4\ude00\ud83d", "\ude00"}) {
+      assertThrows(
+          IOException.class, () -> BinaryPropertyListWriter.writeToArray(new NSString(text)));
+    }
   }
 }
