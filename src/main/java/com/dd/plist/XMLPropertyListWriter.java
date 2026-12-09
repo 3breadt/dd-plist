@@ -25,7 +25,6 @@ package com.dd.plist;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -74,8 +73,7 @@ public class XMLPropertyListWriter {
   public static void write(NSObject root, OutputStream out) throws IOException {
     Objects.requireNonNull(root, "The root object is null.");
 
-    OutputStreamWriter w = new OutputStreamWriter(out, StandardCharsets.UTF_8);
-    w.write(root.toXMLPropertyList());
-    w.flush();
+    out.write(root.toXMLPropertyList().getBytes(StandardCharsets.UTF_8));
+    out.flush();
   }
 }

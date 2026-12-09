@@ -45,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `NSNumber.equals` compares real numbers like `Double.equals`, so NaN is equal to itself and 0.0
   is no longer equal to -0.0. The binary writer therefore no longer merges 0.0 and -0.0 into one
   object.
+- Improved speed of writing XML and ASCII property lists to a stream or file.
 
 ### Fixed
 

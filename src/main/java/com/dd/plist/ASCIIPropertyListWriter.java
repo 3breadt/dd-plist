@@ -24,7 +24,6 @@ package com.dd.plist;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -146,9 +145,6 @@ public final class ASCIIPropertyListWriter {
    * @throws IOException If an error occurs during the writing process.
    */
   static void write(NSObject root, Path path, boolean gnuStep) throws IOException {
-    try (OutputStreamWriter w =
-        new OutputStreamWriter(Files.newOutputStream(path), StandardCharsets.US_ASCII)) {
-      w.write(root.toASCIIPropertyList(gnuStep));
-    }
+    Files.write(path, root.toASCIIPropertyList(gnuStep).getBytes(StandardCharsets.US_ASCII));
   }
 }
