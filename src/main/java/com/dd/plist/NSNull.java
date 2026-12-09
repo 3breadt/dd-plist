@@ -24,6 +24,7 @@
 package com.dd.plist;
 
 import java.io.IOException;
+import java.util.Objects;
 
 /**
  * Internally used representation of the null value for storing it inside dictionaries and sets.
@@ -88,10 +89,8 @@ public final class NSNull extends NSObject {
 
   @Override
   public int compareTo(NSObject o) {
-    if (o == NULL) {
-      return 0;
-    }
-
-    return o == null ? 1 : -1;
+    Objects.requireNonNull(o);
+    // Ordered by class name like all other types, so that both directions of a comparison agree
+    return o == NULL ? 0 : this.getClass().getName().compareTo(o.getClass().getName());
   }
 }

@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.dd.plist.NSArray;
 import com.dd.plist.NSDictionary;
+import com.dd.plist.NSNumber;
 import com.dd.plist.NSSet;
 import com.dd.plist.NSString;
 import org.junit.jupiter.api.Test;
@@ -47,6 +49,17 @@ public class NSSetTest {
     set.addObject(null);
 
     assertNull(set.allObjects()[0]);
+  }
+
+  @Test
+  public void addObject_nullTwiceToOrderedSetWithArrays_keepsOneNull() {
+    NSSet set = new NSSet(true);
+    set.addObject(null);
+    set.addObject(new NSArray(new NSNumber(1)));
+    set.addObject(new NSArray(new NSNumber(1), new NSNumber(2)));
+    set.addObject(null);
+
+    assertEquals(3, set.count());
   }
 
   @Test

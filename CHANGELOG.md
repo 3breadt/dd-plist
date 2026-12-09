@@ -47,6 +47,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   overflow (#106).
 - `NSDictionary.compareTo` threw a `NullPointerException` for two dictionaries with the same number
   of entries but different keys.
+- An ordered `NSSet` could contain the null value more than once when it also contained arrays,
+  data, dates or dictionaries. The null value is now ordered after those types instead of before
+  them.
 - `NSNumber.compareTo` treated distinct numbers as equal when they had the same `double` value,
   such as the integers 2^53 and 2^53 + 1, or the integer 1 and the real number 1.0. An ordered
   `NSSet` kept only one of them. Numbers are now ordered by value, then by type.
