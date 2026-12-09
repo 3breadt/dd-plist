@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.TimeZone;
 
@@ -53,9 +54,11 @@ public class NSDate extends NSObject {
   // So we just hardcode the correct value.
   private static final long EPOCH = 978307200000L;
 
+  // With a fixed locale, as the default locale can have another calendar and other digits.
   private static final SimpleDateFormat sdfDefault =
-      new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'");
-  private static final SimpleDateFormat sdfGnuStep = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z");
+      new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+  private static final SimpleDateFormat sdfGnuStep =
+      new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US);
 
   /**
    * Creates new NSDate instance from its binary representation.

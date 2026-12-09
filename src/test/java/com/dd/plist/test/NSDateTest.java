@@ -6,7 +6,9 @@ import com.dd.plist.BinaryPropertyListParser;
 import com.dd.plist.BinaryPropertyListWriter;
 import com.dd.plist.NSArray;
 import com.dd.plist.NSDate;
+import java.time.Instant;
 import java.util.Date;
+import java.util.Locale;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 
@@ -105,6 +107,25 @@ public class NSDateTest {
     assertEquals(new NSDate(5.0), date);
     assertEquals(new NSDate(5.0).hashCode(), date.hashCode());
     assertEquals(5.0, binaryRoundTrip(date).getTimeIntervalSinceReferenceDate());
+  }
+
+  /** The Thai locale has the Buddhist calendar and Thai digits. Both must not be used. */
+  @Test
+  public void testTextRepresentationIgnoresDefaultLocale() throws Exception {
+    Locale defaultLocale = Locale.getDefault();
+    Locale.setDefault(new Locale("th", "TH", "TH"));
+    try {
+      for (String text : new String[] {"1500-02-29T12:00:00Z", "2024-01-05T10:20:30Z"}) {
+        String xml = new NSArray(new NSDate(text)).toXMLPropertyList();
+        assertTrue(xml.contains("<date>" + text + "</date>"), text);
+      }
+
+      assertEquals(
+          Instant.parse("2024-01-05T10:20:30Z").toEpochMilli(),
+          new NSDate("2024-01-05 10:20:30 +0000").getDate().getTime());
+    } finally {
+      Locale.setDefault(defaultLocale);
+    }
   }
 
   @Test

@@ -69,6 +69,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   contained characters encoded in three or four bytes, because every multi-byte character was
   counted as two bytes. Overlong encodings, surrogates and values beyond U+10FFFF are no longer
   accepted as characters of such a string.
+- Dates in XML and ASCII property lists were written and read with the calendar and the digits of
+  the default locale. With a Thai default locale, for example, the year 2024 was written as 2567.
 - `XMLPropertyListParser` only removed a byte order mark from an input stream, and only passed on
   every byte after it, when the XML parser read the first bytes of the stream one at a time. The
   XML parser built into the JDK does, so nothing changes with it.
