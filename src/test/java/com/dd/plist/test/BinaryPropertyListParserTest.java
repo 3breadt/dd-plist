@@ -281,6 +281,45 @@ public class BinaryPropertyListParserTest {
     assertThat(current, is(new NSNumber(false)));
   }
 
+  @Test
+  public void parse_rejectsObjectOffsetThatExceedsIntegerRange() {
+    // A boolean whose 4-byte entry in the offset table is 0xFFFFFFFF
+    byte[] plist = new byte[9 + 4 + 32];
+    System.arraycopy(HEADER, 0, plist, 0, HEADER.length);
+    plist[8] = 0x08;
+    writeInt32BE(plist, 9, 0xFFFFFFFF);
+    writeSingleObjectTrailer(plist, 4, 1, 9);
+    PropertyListFormatException ex =
+        assertThrows(
+            PropertyListFormatException.class, () -> BinaryPropertyListParser.parse(plist));
+    assertThat(ex.getMessage(), containsString("invalid object offset"));
+  }
+
+  @Test
+  public void parse_rejectsObjectReferenceThatExceedsIntegerRange() {
+    // An array with a single 4-byte object reference, which is 0x80000000
+    byte[] plist = new byte[13 + 1 + 32];
+    System.arraycopy(HEADER, 0, plist, 0, HEADER.length);
+    plist[8] = (byte) 0xA1;
+    writeInt32BE(plist, 9, 0x80000000);
+    plist[13] = 0x08; // offset table: object 0 lives at offset 8
+    writeSingleObjectTrailer(plist, 1, 4, 13);
+    PropertyListFormatException ex =
+        assertThrows(
+            PropertyListFormatException.class, () -> BinaryPropertyListParser.parse(plist));
+    assertThat(ex.getMessage(), containsString("invalid object identifier"));
+  }
+
+  private static void writeSingleObjectTrailer(
+      byte[] data, int offsetSize, int objectRefSize, int offsetTableOffset) {
+    int trailer = data.length - 32;
+    data[trailer + 6] = (byte) offsetSize;
+    data[trailer + 7] = (byte) objectRefSize;
+    data[trailer + 15] = 0x01; // numObjects = 1
+    // topObject stays 0 (bytes 16..23)
+    data[trailer + 31] = (byte) offsetTableOffset; // offsetTableOffset (fits in a single byte here)
+  }
+
   private static byte[] buildSingleObjectPlist(
       int typeNibble, byte[] lengthMarker, byte[] lengthValue) throws IOException {
     // 16 bytes of padding, so a plausible data region exists

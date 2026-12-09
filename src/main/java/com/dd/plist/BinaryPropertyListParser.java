@@ -758,13 +758,17 @@ public final class BinaryPropertyListParser {
   }
 
   private int getObjectOffset(int obj) throws PropertyListFormatException {
-    if (obj >= this.numObjects) {
+    // An object ID of 2^31 or more is negative as an int
+    if (obj < 0 || obj >= this.numObjects) {
       throw new PropertyListFormatException(
-          "The given binary property list contains an invalid object identifier (" + obj + ").");
+          "The given binary property list contains an invalid object identifier ("
+              + Integer.toUnsignedString(obj)
+              + ").");
     }
 
+    // Validated as a long, as an offset of 2^31 or more is negative as an int
     int startOffset = this.offsetTableOffset + obj * this.offsetSize;
-    int offset = (int) parseUnsignedInt(this.bytes, startOffset, startOffset + this.offsetSize);
+    long offset = parseUnsignedInt(this.bytes, startOffset, startOffset + this.offsetSize);
     if (offset > this.offsetTableOffset) {
       throw new PropertyListFormatException(
           "The given binary property list contains an invalid object offset ("
@@ -774,7 +778,7 @@ public final class BinaryPropertyListParser {
               + ".");
     }
 
-    return offset;
+    return (int) offset;
   }
 
   /**

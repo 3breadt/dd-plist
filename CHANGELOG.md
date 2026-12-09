@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   overlap so much that together they take up more bytes than its object table has. A file in which
   many objects were stored in the same bytes could make `PropertyListParser.parse` allocate
   thousands of times its own size (GHSA-39xg-4gf5-2xjc).
+- The binary parser threw an `ArrayIndexOutOfBoundsException` instead of a
+  `PropertyListFormatException` for a property list with an object offset or an object reference
+  of 2^31 or more.
 - Adding an array, dictionary or set to an `NSSet` no longer takes time proportional to everything
   it contains, and adding many elements that look alike no longer compares each new element with
   all of them.
