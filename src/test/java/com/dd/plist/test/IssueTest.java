@@ -10,6 +10,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.text.ParseException;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
@@ -435,6 +436,50 @@ public class IssueTest {
     assertEquals(1, parsed.count());
   }
 
+  @Test
+  public void testGhsa39xg_ObjectIdsWithTheSameOffsetShareOneObject() throws Exception {
+    // An array of 1,000 object IDs that all have the offset of the same 1,000 byte string
+    File plistFile = new File("test-files/ghsa-39xg-4gf5-2xjc.plist");
+    NSArray array = (NSArray) PropertyListParser.parse(plistFile);
+    assertEquals(1000, array.count());
+    assertEquals(1000, array.objectAtIndex(0).toString().length());
+    assertSame(array.objectAtIndex(0), array.objectAtIndex(999));
+  }
+
+  @Test
+  public void testGhsa39xg_OverlappingObjectsAreRejected() {
+    // An array of 1,000 strings of 1,000 bytes, each of which starts 4 bytes after the previous one
+    File plistFile = new File("test-files/ghsa-39xg-4gf5-2xjc-overlap.plist");
+    PropertyListFormatException ex =
+        assertThrows(PropertyListFormatException.class, () -> PropertyListParser.parse(plistFile));
+    assertTrue(ex.getMessage().contains("overlap"));
+  }
+
+  /** A set parses each object only once, also when it lists it under different object IDs. */
+  @Test
+  public void testGhsa39xg_SetThatListsAliasesOfTheSameContainerIsAccepted() throws Exception {
+    int[] objectTable = {0x10, 0, 0xA2, 0, 0, 0xC2, 1, 2}; // zero, pair [zero, zero], set {1, 2}
+    NSSet parsed =
+        (NSSet)
+            BinaryPropertyListParser.parse(
+                binaryPropertyListWithOffsets(objectTable, 8, 10, 10, 13));
+    assertEquals(1, parsed.count());
+  }
+
+  /**
+   * An array that references itself under another object ID is a cycle. Parsing it a second time
+   * would claim its reference list twice, which exceeds the size of the object table.
+   */
+  @Test
+  public void testGhsa39xg_ArrayThatReferencesAnAliasOfItselfIsCyclic() {
+    int[] array = {0xAA, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; // object 1: object 0 ten times
+    PropertyListFormatException ex =
+        assertThrows(
+            PropertyListFormatException.class,
+            () -> BinaryPropertyListParser.parse(binaryPropertyListWithOffsets(array, 8, 8)));
+    assertTrue(ex.getMessage().contains("cyclic"));
+  }
+
   /**
    * Builds a binary property list with an integer and a chain of arrays on top of it, each of which
    * references the previous object the given number of times (at most 14). Optionally, a set
@@ -471,14 +516,26 @@ public class IssueTest {
    * object. Object references and offsets take one byte each.
    */
   private static byte[] binaryPropertyList(int[]... objects) {
+    int[] offsets = new int[objects.length];
+    offsets[0] = 8;
+    for (int i = 1; i < objects.length; i++) {
+      offsets[i] = offsets[i - 1] + objects[i - 1].length;
+    }
+
+    int[] objectTable = Arrays.stream(objects).flatMapToInt(Arrays::stream).toArray();
+    return binaryPropertyListWithOffsets(objectTable, offsets);
+  }
+
+  /**
+   * Builds a binary property list from the bytes of its object table and the offsets of its
+   * objects, so that objects can share or overlap bytes. The object with the last offset is the
+   * root object. Object references and offsets take one byte each.
+   */
+  private static byte[] binaryPropertyListWithOffsets(int[] objectTable, int... offsets) {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     out.write(new byte[] {'b', 'p', 'l', 'i', 's', 't', '0', '0'}, 0, 8);
-    int[] offsets = new int[objects.length];
-    for (int i = 0; i < objects.length; i++) {
-      offsets[i] = out.size();
-      for (int objectByte : objects[i]) {
-        out.write(objectByte);
-      }
+    for (int objectByte : objectTable) {
+      out.write(objectByte);
     }
 
     int offsetTableOffset = out.size();
@@ -489,7 +546,7 @@ public class IssueTest {
     ByteBuffer trailer = ByteBuffer.allocate(32);
     trailer.position(6);
     trailer.put((byte) 1).put((byte) 1);
-    trailer.putLong(objects.length).putLong(objects.length - 1).putLong(offsetTableOffset);
+    trailer.putLong(offsets.length).putLong(offsets.length - 1).putLong(offsetTableOffset);
     out.write(trailer.array(), 0, 32);
     return out.toByteArray();
   }

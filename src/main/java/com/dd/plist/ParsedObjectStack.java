@@ -44,17 +44,17 @@ class ParsedObjectStack {
           + ".";
 
   private final ParsedObjectStack parent;
-  private final int object;
+  private final int offset;
   private final int depth;
 
-  private ParsedObjectStack(ParsedObjectStack parent, int object) {
+  private ParsedObjectStack(ParsedObjectStack parent, int offset) {
     this.parent = parent;
-    this.object = object;
+    this.offset = offset;
     this.depth = parent == null ? 0 : parent.depth + 1;
   }
 
   /**
-   * Creates a new stack containing only the specified object identifier.
+   * Creates a new stack that contains no object offsets.
    *
    * @return The stack.
    */
@@ -63,26 +63,26 @@ class ParsedObjectStack {
   }
 
   /**
-   * Tries to push the specified object identifier onto the stack, checking that it is not already
-   * on the stack and that the maximum nesting depth has not been exceeded.
+   * Tries to push the specified object offset onto the stack, checking that it is not already on
+   * the stack and that the maximum nesting depth has not been exceeded.
    *
-   * @param obj The object identifier.
-   * @return The new stack with the added object identifier.
-   * @throws PropertyListFormatException The stack already contained that object identifier
-   *     (indicating a cyclic reference), or the maximum nesting depth was exceeded.
+   * @param offset The object offset.
+   * @return The new stack with the added object offset.
+   * @throws PropertyListFormatException The stack already contained that object offset (indicating
+   *     a cyclic reference), or the maximum nesting depth was exceeded.
    */
-  public ParsedObjectStack push(int obj) throws PropertyListFormatException {
+  public ParsedObjectStack push(int offset) throws PropertyListFormatException {
     if (this.depth >= MAX_NESTING_DEPTH) {
       throw new PropertyListFormatException(NESTING_DEPTH_EXCEEDED_MESSAGE);
     }
 
-    this.throwIfOnStack(obj);
-    return new ParsedObjectStack(this, obj);
+    this.throwIfOnStack(offset);
+    return new ParsedObjectStack(this, offset);
   }
 
-  private void throwIfOnStack(int obj) throws PropertyListFormatException {
+  private void throwIfOnStack(int offset) throws PropertyListFormatException {
     for (ParsedObjectStack current = this; current.parent != null; current = current.parent) {
-      if (current.object == obj) {
+      if (current.offset == offset) {
         throw new PropertyListFormatException(
             "The given binary property list contains a cyclic reference.");
       }

@@ -89,11 +89,16 @@ public final class BinaryPropertyListParser {
   private int offsetSize;
   private int numObjects;
   private int offsetTableOffset;
+
+  /**
+   * The parsed objects by their offset. Object IDs that have the same offset in the offset table
+   * share one object, like in Core Foundation.
+   */
   private final HashMap<Integer, NSObject> parsedObjects = new HashMap<>();
 
   /**
    * The number of objects that each parsed array, dictionary and set stands for in the object tree,
-   * by object reference: itself and everything it contains. Empty ones have no entry.
+   * by object offset: itself and everything it contains. Empty ones have no entry.
    */
   private final HashMap<Integer, Long> expandedSizes = new HashMap<>();
 
@@ -105,6 +110,9 @@ public final class BinaryPropertyListParser {
 
   /** The number of sets that are currently being parsed, as sets can be nested. */
   private int setDepth;
+
+  /** The number of bytes of the object table that the objects parsed so far have claimed. */
+  private long claimedObjectBytes;
 
   /**
    * Protected constructor so that instantiation is fully controlled by the static parse methods.
@@ -371,17 +379,17 @@ public final class BinaryPropertyListParser {
    */
   private NSObject parseObject(ParsedObjectStack stack, int obj)
       throws PropertyListFormatException {
-    stack = stack.push(obj);
-
-    if (this.parsedObjects.containsKey(obj)) {
-      this.countRepeatedReference(obj);
-      return this.parsedObjects.get(obj);
+    // An object is identified by its offset, as object IDs that have the same offset share it
+    int offset = this.getObjectOffset(obj);
+    stack = stack.push(offset);
+    if (this.parsedObjects.containsKey(offset)) {
+      this.countRepeatedReference(offset);
+      return this.parsedObjects.get(offset);
     }
 
     // The objects that this object contains are counted while it is parsed
     long countBefore = this.expandedObjectCount;
 
-    int offset = this.getObjectOffset(obj);
     LocationInformation loc = new BinaryLocationInformation(obj, offset);
 
     byte type = this.bytes[offset];
@@ -460,10 +468,10 @@ public final class BinaryPropertyListParser {
 
     long expandedSize = ++this.expandedObjectCount - countBefore;
     if (expandedSize > 1) {
-      this.expandedSizes.put(obj, expandedSize);
+      this.expandedSizes.put(offset, expandedSize);
     }
 
-    this.parsedObjects.put(obj, result);
+    this.parsedObjects.put(offset, result);
     return result;
   }
 
@@ -471,12 +479,12 @@ public final class BinaryPropertyListParser {
    * Counts another reference to an object that has already been parsed, and limits what repeated
    * references to arrays, dictionaries and sets add to the object tree.
    *
-   * @param obj The object ID.
+   * @param offset The offset of the object.
    * @throws PropertyListFormatException When the reference is inside a set or exceeds the limit.
    * @see #MAX_SHARED_CONTAINER_OBJECTS
    */
-  private void countRepeatedReference(int obj) throws PropertyListFormatException {
-    long expandedSize = this.expandedSizes.getOrDefault(obj, 1L);
+  private void countRepeatedReference(int offset) throws PropertyListFormatException {
+    long expandedSize = this.expandedSizes.getOrDefault(offset, 1L);
     this.expandedObjectCount += expandedSize;
     if (expandedSize == 1) {
       // Not a container, or an empty one: the tree only grows by the reference itself
@@ -505,7 +513,7 @@ public final class BinaryPropertyListParser {
       throw new PropertyListFormatException(this.buildTypeError(offset, "NSDate"));
     }
 
-    int endOffset = this.safeAddOffset(offset, 9, "NSDate");
+    int endOffset = this.claimObjectBytes(offset, 9, "NSDate");
     return new NSDate(this.bytes, offset + 1, endOffset);
   }
 
@@ -513,7 +521,7 @@ public final class BinaryPropertyListParser {
     int[] lengthAndOffset = this.readLengthAndOffset(objInfo, offset);
     int length = lengthAndOffset[0];
     int dataOffset = offset + lengthAndOffset[1];
-    int dataEndOffset = this.safeAddOffset(dataOffset, length, "NSData");
+    int dataEndOffset = this.claimObjectBytes(dataOffset, length, "NSData");
     return new NSData(copyOfRange(this.bytes, dataOffset, dataEndOffset));
   }
 
@@ -539,7 +547,7 @@ public final class BinaryPropertyListParser {
   }
 
   private UID parseUid(int obj, int offset, int length) throws PropertyListFormatException {
-    int endOffset = this.safeAddOffset(offset, length + 1, "UID");
+    int endOffset = this.claimObjectBytes(offset, length + 1, "UID");
     return new UID(String.valueOf(obj), copyOfRange(this.bytes, offset + 1, endOffset));
   }
 
@@ -547,7 +555,7 @@ public final class BinaryPropertyListParser {
       throws PropertyListFormatException {
     // integer
     int length = (int) Math.pow(2, objInfo);
-    int endOffset = this.safeAddOffset(offset, length + 1, "NSNumber");
+    int endOffset = this.claimObjectBytes(offset, length + 1, "NSNumber");
     try {
       return new NSNumber(this.bytes, offset + 1, endOffset, numberType);
     } catch (IndexOutOfBoundsException ex) {
@@ -570,7 +578,7 @@ public final class BinaryPropertyListParser {
       throw new PropertyListFormatException(buildLengthError(offset, "NSString content"), ex);
     }
 
-    int strEndIndex = this.safeAddOffset(strOffset, length, "NSString content");
+    int strEndIndex = this.claimObjectBytes(strOffset, length, "NSString content");
     return new NSString(this.bytes, strOffset, strEndIndex, charsetName);
   }
 
@@ -580,7 +588,8 @@ public final class BinaryPropertyListParser {
     int length = lengthAndOffset[0];
     int arrayOffset = offset + lengthAndOffset[1];
 
-    this.validateObjectReferenceListLength(arrayOffset, length, "NSArray");
+    this.claimObjectBytes(
+        arrayOffset, (long) length * this.objectRefSize, "object reference list of the NSArray");
 
     NSArray array = new NSArray(length);
     for (int i = 0; i < length; i++) {
@@ -596,14 +605,15 @@ public final class BinaryPropertyListParser {
     int length = lengthAndOffset[0];
     int setOffset = offset + lengthAndOffset[1];
 
-    this.validateObjectReferenceListLength(setOffset, length, "NSSet");
+    this.claimObjectBytes(
+        setOffset, (long) length * this.objectRefSize, "object reference list of the NSSet");
 
     NSSet set = new NSSet(ordered);
-    HashSet<Integer> addedObjectReferences = new HashSet<>();
+    HashSet<Integer> addedObjectOffsets = new HashSet<>();
     this.setDepth++;
     for (int i = 0; i < length; i++) {
       int objRef = this.parseObjectReferenceFromList(setOffset, i);
-      if (addedObjectReferences.add(objRef)) {
+      if (addedObjectOffsets.add(this.getObjectOffset(objRef))) {
         set.addObject(this.parseObject(stack, objRef));
       }
     }
@@ -617,10 +627,12 @@ public final class BinaryPropertyListParser {
     int[] lengthAndOffset = this.readLengthAndOffset(objInfo, offset);
     int length = lengthAndOffset[0];
     int keyListOffset = offset + lengthAndOffset[1];
-    this.validateObjectReferenceListLength(keyListOffset, length, "NSDictionary keys");
+    this.claimObjectBytes(
+        keyListOffset,
+        2L * length * this.objectRefSize,
+        "object reference lists of the NSDictionary");
 
     int valueListOffset = keyListOffset + (length * this.objectRefSize);
-    this.validateObjectReferenceListLength(valueListOffset, length, "NSDictionary values");
 
     NSDictionary dict = new NSDictionary();
     for (int i = 0; i < length; i++) {
@@ -655,7 +667,7 @@ public final class BinaryPropertyListParser {
         int intLength = (int) Math.pow(2, intInfo);
         lengthLength = 2 + intLength;
         int intStartOffset = Math.addExact(offset, 2);
-        int intEndOffset = this.safeAddOffset(offset, lengthLength, "length integer");
+        int intEndOffset = this.claimObjectBytes(offset, lengthLength, "length integer");
         if (intLength < 3) {
           lengthValue = (int) parseUnsignedInt(this.bytes, intStartOffset, intEndOffset);
         } else {
@@ -734,29 +746,6 @@ public final class BinaryPropertyListParser {
     return true;
   }
 
-  private void validateObjectReferenceListLength(int baseOffset, int numObjects, String objectType)
-      throws PropertyListFormatException {
-    try {
-      int endOffset = Math.addExact(baseOffset, Math.multiplyExact(numObjects, this.objectRefSize));
-      if (endOffset > this.offsetTableOffset) {
-        throw new PropertyListFormatException(
-            "The length of the object reference list of the "
-                + objectType
-                + " at offset "
-                + baseOffset
-                + " is larger than the amount of available data.");
-      }
-    } catch (ArithmeticException ex) {
-      throw new PropertyListFormatException(
-          "Encountered the end of the file while validating the object reference list of the "
-              + objectType
-              + " at offset "
-              + baseOffset
-              + ".",
-          ex);
-    }
-  }
-
   private int parseObjectReferenceFromList(int baseOffset, int objectIndex)
       throws PropertyListFormatException {
     // No offset validation required here, already covered in calling methods
@@ -788,18 +777,35 @@ public final class BinaryPropertyListParser {
     return offset;
   }
 
-  private int safeAddOffset(int offset, int length, String objectType)
+  /**
+   * Claims bytes of the object table for the object that is being parsed, after checking that they
+   * are inside the object table. Every offset is parsed only once, so objects that do not overlap
+   * cannot claim more bytes than the object table has. Without this limit, a file in which objects
+   * overlap makes the parser copy the same bytes into any number of strings, data objects or
+   * arrays, so that a small file needs an arbitrary amount of memory. Objects that overlap by less
+   * than the bytes that are not claimed, such as type markers, are accepted.
+   *
+   * @param offset The offset of the bytes.
+   * @param length The number of bytes.
+   * @param objectType The object or object part that the bytes belong to, for error messages.
+   * @return The offset after the bytes.
+   * @throws PropertyListFormatException When the bytes extend beyond the object table, or the
+   *     parsed objects claim more bytes than the object table has.
+   */
+  private int claimObjectBytes(int offset, long length, String objectType)
       throws PropertyListFormatException {
-    try {
-      int endOffset = Math.addExact(offset, length);
-      if (endOffset > this.offsetTableOffset) {
-        throw new PropertyListFormatException(buildLengthError(offset, objectType));
-      }
-
-      return endOffset;
-    } catch (ArithmeticException ex) {
-      throw new PropertyListFormatException(buildLengthError(offset, objectType), ex);
+    long endOffset = offset + length;
+    if (endOffset > this.offsetTableOffset) {
+      throw new PropertyListFormatException(buildLengthError(offset, objectType));
     }
+
+    this.claimedObjectBytes += length;
+    if (this.claimedObjectBytes > this.offsetTableOffset) {
+      throw new PropertyListFormatException(
+          "The binary property list contains objects that overlap.");
+    }
+
+    return (int) endOffset;
   }
 
   private String buildTypeError(int offset) {

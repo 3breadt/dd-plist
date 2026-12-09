@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   contains an array, dictionary or set that is referenced more than once. A file of a few hundred
   bytes with such references could keep `PropertyListParser.parse` busy for hours, and converting
   or saving the parsed result took just as long (GHSA-2w5w-r4rc-9c47).
+- Object IDs that have the same offset in a binary property list now share one parsed object
+  instead of each getting a copy, and the binary parser rejects a property list whose objects
+  overlap so much that together they take up more bytes than its object table has. A file in which
+  many objects were stored in the same bytes could make `PropertyListParser.parse` allocate
+  thousands of times its own size (GHSA-39xg-4gf5-2xjc).
 - Adding an array, dictionary or set to an `NSSet` no longer takes time proportional to everything
   it contains, and adding many elements that look alike no longer compares each new element with
   all of them.
