@@ -1,6 +1,5 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0"
-  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-  xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
   <modelVersion>4.0.0</modelVersion>
   <parent>
     <groupId>org.sonatype.oss</groupId>
@@ -10,7 +9,7 @@
   <groupId>com.googlecode.plist</groupId>
   <artifactId>dd-plist</artifactId>
   <packaging>jar</packaging>
-  <version>1.32</version>
+  <version>1.32.0</version>
   <name>dd-plist</name>
   <url>http://www.github.com/3breadt/dd-plist</url>
   <description>
@@ -149,8 +148,8 @@
         </configuration>
         <executions>
           <execution>
-            <id>make-assembly</id> <!-- this is used for inheritance merges -->
-            <phase>package</phase> <!-- bind to the packaging phase -->
+            <id>make-assembly</id>            <!-- this is used for inheritance merges -->
+            <phase>package</phase>            <!-- bind to the packaging phase -->
             <goals>
               <goal>single</goal>
             </goals>
@@ -247,7 +246,7 @@
           <publishingServerId>central</publishingServerId>
           <!-- Diese System-Property verhindert das Erzeugen von .locks im Staging-Verzeichnis -->
           <systemPropertyVariables>
-              <aether.named.locks.file.factory.nop>true</aether.named.locks.file.factory.nop>
+            <aether.named.locks.file.factory.nop>true</aether.named.locks.file.factory.nop>
           </systemPropertyVariables>
         </configuration>
       </plugin>
