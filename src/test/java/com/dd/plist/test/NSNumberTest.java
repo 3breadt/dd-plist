@@ -311,4 +311,34 @@ public class NSNumberTest {
     assertEquals(0, new NSNumber(1).compareTo(new NSNumber(1L)));
     assertEquals(2, new NSSet(true, big, bigger).count());
   }
+
+  @Test
+  public void compareTo_realNumbers_comparesLikeDouble() {
+    assertOrdered(new NSNumber(1.5), new NSNumber(2.5));
+    assertOrdered(new NSNumber(-0.0), new NSNumber(0.0));
+    assertEquals(0, new NSNumber(Double.NaN).compareTo(new NSNumber(Double.NaN)));
+    assertOrdered(new NSNumber(Double.POSITIVE_INFINITY), new NSNumber(Double.NaN));
+    assertOrdered(new NSNumber(Long.MAX_VALUE), new NSNumber(Double.NaN));
+  }
+
+  @Test
+  public void compareTo_numbersOfDifferentTypesWithDifferentValues_ordersByValue() {
+    assertOrdered(new NSNumber(1), new NSNumber(2.5));
+    assertOrdered(new NSNumber(2.5), new NSNumber(3));
+    assertOrdered(new NSNumber(true), new NSNumber(2));
+    assertOrdered(new NSNumber(false), new NSNumber(0.5));
+  }
+
+  @Test
+  public void compareTo_numbersOfDifferentTypesWithEqualDoubleValues_ordersByType() {
+    assertOrdered(new NSNumber(1), new NSNumber(true));
+
+    // The integer is compared as the double value 2^53 that it rounds to, so it is not greater
+    assertOrdered(new NSNumber((1L << 53) + 1), new NSNumber((double) (1L << 53)));
+  }
+
+  private static void assertOrdered(NSNumber smaller, NSNumber greater) {
+    assertTrue(smaller.compareTo(greater) < 0);
+    assertTrue(greater.compareTo(smaller) > 0);
+  }
 }
