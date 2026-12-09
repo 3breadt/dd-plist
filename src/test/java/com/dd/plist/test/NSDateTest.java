@@ -6,6 +6,7 @@ import com.dd.plist.BinaryPropertyListParser;
 import com.dd.plist.BinaryPropertyListWriter;
 import com.dd.plist.NSArray;
 import com.dd.plist.NSDate;
+import java.text.ParseException;
 import java.time.Instant;
 import java.util.Date;
 import java.util.Locale;
@@ -109,6 +110,66 @@ public class NSDateTest {
     assertEquals(5.0, binaryRoundTrip(date).getTimeIntervalSinceReferenceDate());
   }
 
+  @Test
+  public void testTextRepresentationIsParsed() throws Exception {
+    String[] texts = {
+      "2024-02-29T23:59:59Z",
+      "2000-02-29T00:00:00Z",
+      "1583-01-01T00:00:00Z",
+      "1969-12-31T23:59:59Z",
+      "9999-12-31T23:59:59Z",
+    };
+
+    for (String text : texts) {
+      assertEquals(Instant.parse(text).toEpochMilli(), new NSDate(text).getDate().getTime(), text);
+    }
+  }
+
+  /** Fields beyond their range roll over, and the fields do not need their full width. */
+  @Test
+  public void testLenientTextRepresentationIsParsed() throws Exception {
+    assertEquals(new NSDate("2023-03-01T00:00:00Z"), new NSDate("2023-02-29T00:00:00Z"));
+    assertEquals(new NSDate("1900-03-01T00:00:00Z"), new NSDate("1900-02-29T00:00:00Z"));
+    assertEquals(new NSDate("2024-01-06T00:00:00Z"), new NSDate("2024-01-05T23:59:60Z"));
+    assertEquals(new NSDate("2024-01-06T00:00:00Z"), new NSDate("2024-01-05T24:00:00Z"));
+    assertEquals(new NSDate("2025-01-05T00:00:00Z"), new NSDate("2024-13-05T00:00:00Z"));
+    assertEquals(new NSDate("2024-01-05T01:02:03Z"), new NSDate("2024-1-5T1:2:3Z"));
+    assertEquals(new NSDate("2024-01-05T10:20:30Z"), new NSDate("2024-01-05 11:20:30 +0100"));
+  }
+
+  @Test
+  public void testTextThatIsNotADateIsRejected() {
+    for (String text :
+        new String[] {"", "2024-01-05", "abcd-ef-ghTij:kl:mnZ", "2024-01-05Txx:20:30Z"}) {
+      assertThrows(ParseException.class, () -> new NSDate(text), text);
+    }
+  }
+
+  /** Includes dates of the Julian calendar, in which 1500 is a leap year, and a five-digit year. */
+  @Test
+  public void testTextRepresentationIsWritten() throws Exception {
+    String[] texts = {
+      "0001-01-01T00:00:00Z",
+      "1500-02-29T12:00:00Z",
+      "1582-10-04T23:59:59Z",
+      "1582-10-15T00:00:00Z",
+      "1582-12-31T23:59:59Z",
+      "1583-01-01T00:00:00Z",
+      "1969-12-31T23:59:59Z",
+      "2024-02-29T23:59:59Z",
+      "9999-12-31T23:59:59Z",
+      "10000-01-01T00:00:00Z",
+    };
+
+    for (String text : texts) {
+      NSArray array = new NSArray(new NSDate(text));
+      assertTrue(array.toXMLPropertyList().contains("<date>" + text + "</date>"), text);
+      assertTrue(array.toASCIIPropertyList().contains("\"" + text + "\""), text);
+      String gnuStep = "<*D" + text.replace('T', ' ').replace("Z", " +0000") + ">";
+      assertTrue(array.toGnuStepASCIIPropertyList().contains(gnuStep), text);
+    }
+  }
+
   /** The Thai locale has the Buddhist calendar and Thai digits. Both must not be used. */
   @Test
   public void testTextRepresentationIgnoresDefaultLocale() throws Exception {
@@ -126,6 +187,15 @@ public class NSDateTest {
     } finally {
       Locale.setDefault(defaultLocale);
     }
+  }
+
+  /** The text has no fraction of a second: it is cut off, also before 1970. */
+  @Test
+  public void testTextRepresentationOmitsMilliseconds() {
+    assertTrue(new NSDate(new Date(999)).toXMLPropertyList().contains("1970-01-01T00:00:00Z"));
+    assertTrue(new NSDate(new Date(-1)).toXMLPropertyList().contains("1969-12-31T23:59:59Z"));
+    assertTrue(new NSDate(new Date(-1000)).toXMLPropertyList().contains("1969-12-31T23:59:59Z"));
+    assertTrue(new NSDate(new Date(-1001)).toXMLPropertyList().contains("1969-12-31T23:59:58Z"));
   }
 
   @Test

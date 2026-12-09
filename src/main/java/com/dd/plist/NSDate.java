@@ -26,6 +26,11 @@ package com.dd.plist;
 import java.io.IOException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.Month;
+import java.time.Year;
+import java.time.ZoneOffset;
 import java.util.Date;
 import java.util.Locale;
 import java.util.Objects;
@@ -54,11 +59,24 @@ public class NSDate extends NSObject {
   // So we just hardcode the correct value.
   private static final long EPOCH = 978307200000L;
 
+  // Only used for the text and the dates that parseDefaultFormat and appendDateString leave out.
   // With a fixed locale, as the default locale can have another calendar and other digits.
   private static final SimpleDateFormat sdfDefault =
       new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
   private static final SimpleDateFormat sdfGnuStep =
       new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US);
+
+  static {
+    sdfDefault.setTimeZone(TimeZone.getTimeZone("GMT"));
+    sdfGnuStep.setTimeZone(TimeZone.getTimeZone("GMT"));
+  }
+
+  // SimpleDateFormat uses the Julian calendar for dates before 1582-10-15 and more than four
+  // digits for years after 9999, so only the years in between are converted without it.
+  private static final int MIN_DIRECT_YEAR = 1583;
+  private static final int MAX_DIRECT_YEAR = 9999;
+
+  private static final String DEFAULT_FORMAT_SHAPE = "dddd-dd-ddTdd:dd:ddZ";
 
   /**
    * Creates new NSDate instance from its binary representation.
@@ -132,11 +150,6 @@ public class NSDate extends NSObject {
     this.timeIntervalSinceReferenceDate = timeIntervalSinceReferenceDate;
   }
 
-  static {
-    sdfDefault.setTimeZone(TimeZone.getTimeZone("GMT"));
-    sdfGnuStep.setTimeZone(TimeZone.getTimeZone("GMT"));
-  }
-
   /**
    * Converts a time interval since the reference date to milliseconds since the Unix epoch,
    * rounding to the nearest millisecond. Values beyond the range of a long are clamped and NaN is
@@ -156,15 +169,71 @@ public class NSDate extends NSObject {
   }
 
   /**
-   * Parses a date string and creates a Java Date object from it. This function is synchronized
-   * because the underlying SimpleDateFormat instances are not thread-safe.
+   * Parses a date string and creates a Java Date object from it.
    *
    * @param textRepresentation The date string as found in an ASCII or XML property list
    * @return The parsed Date
    * @throws ParseException If the given string cannot be parsed.
-   * @see SimpleDateFormat#parse(java.lang.String)
    */
-  private static synchronized Date parseDateString(String textRepresentation)
+  private static Date parseDateString(String textRepresentation) throws ParseException {
+    Date parsed = parseDefaultFormat(textRepresentation);
+    return parsed != null ? parsed : parseWithDateFormats(textRepresentation);
+  }
+
+  /**
+   * Parses a date string that has exactly the form <code>yyyy-MM-dd'T'HH:mm:ss'Z'</code>, a year
+   * from {@link #MIN_DIRECT_YEAR} on and no field beyond its range. Everything else is left to the
+   * lenient {@link SimpleDateFormat} instances.
+   *
+   * @param text The date string.
+   * @return The parsed date, or null if the string has another form.
+   */
+  private static Date parseDefaultFormat(String text) {
+    if (text.length() != DEFAULT_FORMAT_SHAPE.length()) {
+      return null;
+    }
+
+    for (int i = 0; i < DEFAULT_FORMAT_SHAPE.length(); i++) {
+      char c = text.charAt(i);
+      char expected = DEFAULT_FORMAT_SHAPE.charAt(i);
+      if (expected == 'd' ? c < '0' || c > '9' : c != expected) {
+        return null;
+      }
+    }
+
+    int year = parseDigits(text, 0, 4);
+    int month = parseDigits(text, 5, 7);
+    int day = parseDigits(text, 8, 10);
+    int hour = parseDigits(text, 11, 13);
+    int minute = parseDigits(text, 14, 16);
+    int second = parseDigits(text, 17, 19);
+    if (year < MIN_DIRECT_YEAR
+        || month < 1
+        || month > 12
+        || day < 1
+        || day > Month.of(month).length(Year.isLeap(year))
+        || hour > 23
+        || minute > 59
+        || second > 59) {
+      return null;
+    }
+
+    long seconds =
+        LocalDate.of(year, month, day).toEpochDay() * 86400 + hour * 3600 + minute * 60 + second;
+    return new Date(seconds * 1000);
+  }
+
+  private static int parseDigits(String text, int start, int end) {
+    int value = 0;
+    for (int i = start; i < end; i++) {
+      value = 10 * value + (text.charAt(i) - '0');
+    }
+
+    return value;
+  }
+
+  /** Synchronized because the underlying SimpleDateFormat instances are not thread-safe. */
+  private static synchronized Date parseWithDateFormats(String textRepresentation)
       throws ParseException {
     try {
       return sdfDefault.parse(textRepresentation);
@@ -174,25 +243,43 @@ public class NSDate extends NSObject {
   }
 
   /**
-   * Generates a string representation of a Java Date object. The string is formatted according to
-   * the specification for XML property list dates.
+   * Appends the string representation of a Java Date object, formatted according to the
+   * specification for XML property list dates or for GnuStep ASCII property list dates.
    *
+   * @param text The text to append to.
    * @param date The date which should be represented.
-   * @return The string representation of the date.
+   * @param gnuStep Whether to use the GnuStep format.
    */
-  private static synchronized String makeDateString(Date date) {
-    return sdfDefault.format(date);
+  private static void appendDateString(StringBuilder text, Date date, boolean gnuStep) {
+    LocalDateTime time =
+        LocalDateTime.ofEpochSecond(Math.floorDiv(date.getTime(), 1000L), 0, ZoneOffset.UTC);
+    if (time.getYear() < MIN_DIRECT_YEAR || time.getYear() > MAX_DIRECT_YEAR) {
+      text.append(formatWithDateFormat(date, gnuStep));
+      return;
+    }
+
+    appendTwoDigits(text, time.getYear() / 100);
+    appendTwoDigits(text, time.getYear() % 100);
+    text.append('-');
+    appendTwoDigits(text, time.getMonthValue());
+    text.append('-');
+    appendTwoDigits(text, time.getDayOfMonth());
+    text.append(gnuStep ? ' ' : 'T');
+    appendTwoDigits(text, time.getHour());
+    text.append(':');
+    appendTwoDigits(text, time.getMinute());
+    text.append(':');
+    appendTwoDigits(text, time.getSecond());
+    text.append(gnuStep ? " +0000" : "Z");
   }
 
-  /**
-   * Generates a string representation of a Java Date object. The string is formatted according to
-   * the specification for GnuStep ASCII property list dates.
-   *
-   * @param date The date which should be represented.
-   * @return The string representation of the date.
-   */
-  private static synchronized String makeDateStringGnuStep(Date date) {
-    return sdfGnuStep.format(date);
+  private static void appendTwoDigits(StringBuilder text, int value) {
+    text.append((char) ('0' + value / 10)).append((char) ('0' + value % 10));
+  }
+
+  /** Synchronized because the underlying SimpleDateFormat instances are not thread-safe. */
+  private static synchronized String formatWithDateFormat(Date date, boolean gnuStep) {
+    return (gnuStep ? sdfGnuStep : sdfDefault).format(date);
   }
 
   /**
@@ -252,7 +339,7 @@ public class NSDate extends NSObject {
   void toXML(StringBuilder xml, int level) {
     this.indent(xml, level);
     xml.append("<date>");
-    xml.append(makeDateString(this.date));
+    appendDateString(xml, this.date, false);
     xml.append("</date>");
   }
 
@@ -302,11 +389,11 @@ public class NSDate extends NSObject {
     this.indent(ascii, level);
     if (gnuStep) {
       ascii.append("<*D");
-      ascii.append(makeDateStringGnuStep(this.date));
+      appendDateString(ascii, this.date, true);
       ascii.append('>');
     } else {
       ascii.append('"');
-      ascii.append(makeDateString(this.date));
+      appendDateString(ascii, this.date, false);
       ascii.append('"');
     }
   }
