@@ -45,6 +45,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `NSNumber.equals` compares real numbers like `Double.equals`, so NaN is equal to itself and 0.0
   is no longer equal to -0.0. The binary writer therefore no longer merges 0.0 and -0.0 into one
   object.
+- The binary writer no longer merges arrays, dictionaries and sets that are equal but separate
+  objects; each one is written, as CoreFoundation does. An array, dictionary or set that occurs
+  several times in the object tree is still written once, and equal strings, numbers, dates and
+  data are still merged. Writing large or deeply nested property lists no longer compares their
+  contents over and over, but property lists with many equal containers are larger.
 - Improved performance of reading and writing binary, XML and ASCII property lists.
 
 ### Fixed

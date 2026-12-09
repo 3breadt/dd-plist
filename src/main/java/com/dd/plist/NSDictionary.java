@@ -386,14 +386,16 @@ public class NSDictionary extends NSObject implements Map<String, NSObject> {
 
   @Override
   void assignIDs(BinaryPropertyListWriter out) {
-    super.assignIDs(out);
+    if (!out.assignID(this)) {
+      return;
+    }
 
     for (Map.Entry<String, NSObject> entry : this.dict.entrySet()) {
       new NSString(entry.getKey()).assignIDs(out);
     }
 
     for (Map.Entry<String, NSObject> entry : this.dict.entrySet()) {
-      entry.getValue().assignIDs(out);
+      NSNull.wrap(entry.getValue()).assignIDs(out);
     }
   }
 
@@ -405,7 +407,7 @@ public class NSDictionary extends NSObject implements Map<String, NSObject> {
       out.writeID(out.getID(new NSString(entry.getKey())));
     }
     for (Map.Entry<String, NSObject> entry : entries) {
-      out.writeID(out.getID(entry.getValue()));
+      out.writeID(out.getID(NSNull.wrap(entry.getValue())));
     }
   }
 

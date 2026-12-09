@@ -28,8 +28,11 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -41,7 +44,7 @@ import java.util.Objects;
 public final class BinaryPropertyListWriter {
 
   private static final int VERSION_00 = 0;
-  private static final int VERSION_10 = 10;
+  static final int VERSION_10 = 10;
   private static final int VERSION_15 = 15;
   private static final int VERSION_20 = 20;
 
@@ -61,8 +64,13 @@ public final class BinaryPropertyListWriter {
   // # of bytes written to the output stream so far
   private long flushed;
 
-  // map from object to its ID
-  private final Map<NSObject, Integer> idMap = new LinkedHashMap<>();
+  // objects to write, indexed by ID
+  private final List<NSObject> objects = new ArrayList<>();
+  // IDs of arrays, dictionaries and sets by instance: like CoreFoundation, equal containers are not
+  // merged, because comparing them takes time proportional to their contents
+  private final Map<NSObject, Integer> containerIds = new IdentityHashMap<>();
+  // IDs of all other objects by value, so equal ones are written once
+  private final Map<NSObject, Integer> valueIds = new HashMap<>();
   private int idSizeInBytes;
 
   /**
@@ -78,39 +86,21 @@ public final class BinaryPropertyListWriter {
   }
 
   /**
-   * Finds out the minimum binary property list format version that can be used to save the given
-   * NSObject tree.
+   * Refuses to write an object that only a later version of the binary format can store.
    *
-   * @param root Object root
-   * @return Version code
+   * @param minVersion The first version of the binary format that can store the object.
+   * @throws IOException If this writer writes an earlier version.
    */
-  private static int getMinimumRequiredVersion(NSObject root) {
-    int minVersion = VERSION_00;
-    if (root == null) {
-      minVersion = VERSION_10;
+  void requireVersion(int minVersion) throws IOException {
+    if (this.version < minVersion) {
+      throw new IOException(
+          "The given property list structure cannot be saved. "
+              + "The required version of the binary format (v"
+              + minVersion / 10
+              + "."
+              + minVersion % 10
+              + ") is not yet supported.");
     }
-    if (root instanceof NSDictionary) {
-      NSDictionary dict = (NSDictionary) root;
-      for (NSObject o : dict.getHashMap().values()) {
-        int v = getMinimumRequiredVersion(o);
-        if (v > minVersion) minVersion = v;
-      }
-    } else if (root instanceof NSArray) {
-      NSArray array = (NSArray) root;
-      for (NSObject o : array.getArray()) {
-        int v = getMinimumRequiredVersion(o);
-        if (v > minVersion) minVersion = v;
-      }
-    } else if (root instanceof NSSet) {
-      // Sets are only allowed in property lists v1+
-      minVersion = VERSION_10;
-      NSSet set = (NSSet) root;
-      for (NSObject o : set.allObjects()) {
-        int v = getMinimumRequiredVersion(o);
-        if (v > minVersion) minVersion = v;
-      }
-    }
-    return minVersion;
   }
 
   /**
@@ -199,7 +189,7 @@ public final class BinaryPropertyListWriter {
     Objects.requireNonNull(root, "The root object is null.");
     Objects.requireNonNull(out, "The output stream is null.");
 
-    writeWithNewWriter(root, out);
+    new BinaryPropertyListWriter(out, VERSION_00).write(root);
   }
 
   /**
@@ -213,28 +203,9 @@ public final class BinaryPropertyListWriter {
   public static byte[] writeToArray(NSObject root) throws IOException {
     Objects.requireNonNull(root, "The root object is null.");
 
-    BinaryPropertyListWriter w = writeWithNewWriter(root, null);
-    return Arrays.copyOf(w.buffer, w.position);
-  }
-
-  private static BinaryPropertyListWriter writeWithNewWriter(NSObject root, OutputStream out)
-      throws IOException {
-    int minVersion = getMinimumRequiredVersion(root);
-    if (minVersion > VERSION_00) {
-      String versionString =
-          minVersion == VERSION_10
-              ? "v1.0"
-              : (minVersion == VERSION_15 ? "v1.5" : (minVersion == VERSION_20 ? "v2.0" : "v0.0"));
-      throw new IOException(
-          "The given property list structure cannot be saved. "
-              + "The required version of the binary format ("
-              + versionString
-              + ") is not yet supported.");
-    }
-
-    BinaryPropertyListWriter w = new BinaryPropertyListWriter(out, minVersion);
+    BinaryPropertyListWriter w = new BinaryPropertyListWriter(null, VERSION_00);
     w.write(root);
-    return w;
+    return Arrays.copyOf(w.buffer, w.position);
   }
 
   void write(NSObject root) throws IOException {
@@ -270,21 +241,15 @@ public final class BinaryPropertyListWriter {
     // assign IDs to all the objects.
     root.assignIDs(this);
 
-    this.idSizeInBytes = computeIdSizeInBytes(this.idMap.size());
+    this.idSizeInBytes = computeIdSizeInBytes(this.objects.size());
 
     // offsets of each object, indexed by ID
-    long[] offsets = new long[this.idMap.size()];
+    long[] offsets = new long[this.objects.size()];
 
     // write each object, save offset
-    for (Map.Entry<NSObject, Integer> entry : this.idMap.entrySet()) {
-      NSObject obj = entry.getKey();
-      int id = entry.getValue();
+    for (int id = 0; id < offsets.length; id++) {
       offsets[id] = this.flushed + this.position;
-      if (obj == null) {
-        this.write(0x00);
-      } else {
-        obj.toBinary(this);
-      }
+      this.objects.get(id).toBinary(this);
     }
 
     // write offset table
@@ -303,9 +268,9 @@ public final class BinaryPropertyListWriter {
       // size of a ref
       this.write(this.idSizeInBytes);
       // number of objects
-      this.writeLong(this.idMap.size());
+      this.writeLong(this.objects.size());
       // top object
-      this.writeLong(this.idMap.get(root));
+      this.writeLong(this.getID(root));
       // offset table offset
       this.writeLong(offsetTableOffset);
     }
@@ -316,14 +281,29 @@ public final class BinaryPropertyListWriter {
     }
   }
 
-  void assignID(NSObject obj) {
-    if (!this.idMap.containsKey(obj)) {
-      this.idMap.put(obj, this.idMap.size());
+  /**
+   * Assigns an ID to the given object unless it already has one.
+   *
+   * @param obj The object.
+   * @return {@code true} if the object got a new ID, so the IDs of its contents still need to be
+   *     assigned.
+   */
+  boolean assignID(NSObject obj) {
+    if (this.ids(obj).putIfAbsent(obj, this.objects.size()) != null) {
+      return false;
     }
+    this.objects.add(obj);
+    return true;
   }
 
   int getID(NSObject obj) {
-    return this.idMap.get(obj);
+    return this.ids(obj).get(obj);
+  }
+
+  private Map<NSObject, Integer> ids(NSObject obj) {
+    return obj instanceof NSArray || obj instanceof NSDictionary || obj instanceof NSSet
+        ? this.containerIds
+        : this.valueIds;
   }
 
   private static int computeIdSizeInBytes(int numberOfIds) {

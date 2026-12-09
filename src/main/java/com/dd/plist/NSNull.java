@@ -74,6 +74,8 @@ public final class NSNull extends NSObject {
 
   @Override
   void toBinary(BinaryPropertyListWriter out) throws IOException {
+    // The null object is only allowed in property lists v1+
+    out.requireVersion(BinaryPropertyListWriter.VERSION_10);
     out.write(0x00);
   }
 

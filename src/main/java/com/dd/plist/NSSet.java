@@ -282,14 +282,17 @@ public class NSSet extends NSObject {
 
   @Override
   void assignIDs(BinaryPropertyListWriter out) {
-    super.assignIDs(out);
-    for (Key key : this.set) {
-      key.obj.assignIDs(out);
+    if (out.assignID(this)) {
+      for (Key key : this.set) {
+        key.obj.assignIDs(out);
+      }
     }
   }
 
   @Override
   void toBinary(BinaryPropertyListWriter out) throws IOException {
+    // Sets are only allowed in property lists v1+
+    out.requireVersion(BinaryPropertyListWriter.VERSION_10);
     if (this.ordered) {
       out.writeIntHeader(0xB, this.set.size());
     } else {

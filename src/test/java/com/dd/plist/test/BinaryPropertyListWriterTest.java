@@ -3,12 +3,15 @@ package com.dd.plist.test;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.dd.plist.BinaryPropertyListParser;
 import com.dd.plist.BinaryPropertyListWriter;
 import com.dd.plist.NSArray;
 import com.dd.plist.NSData;
+import com.dd.plist.NSDictionary;
 import com.dd.plist.NSObject;
+import com.dd.plist.NSSet;
 import com.dd.plist.NSString;
 import com.dd.plist.PropertyListParser;
 import com.dd.plist.XMLPropertyListParser;
@@ -16,6 +19,7 @@ import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
@@ -57,6 +61,57 @@ public class BinaryPropertyListWriterTest {
 
     assertArrayEquals(array, stream.toByteArray());
     assertEquals(root, BinaryPropertyListParser.parse(array));
+  }
+
+  /** Equal containers are written separately, like CoreFoundation does; equal leaves are merged. */
+  @Test
+  public void write_mergesEqualLeavesButNotEqualContainers() throws Exception {
+    NSArray root = new NSArray(new NSArray(new NSString("x")), new NSArray(new NSString("x")));
+
+    byte[] bytes = BinaryPropertyListWriter.writeToArray(root);
+
+    // root, two arrays, one string
+    assertEquals(4, numberOfObjects(bytes));
+    assertEquals(root, BinaryPropertyListParser.parse(bytes));
+  }
+
+  /**
+   * A container that occurs many times in the tree is written once. Without that, this tree of 2^40
+   * paths would never finish writing.
+   */
+  @Test
+  public void write_writesASharedContainerOnce() throws Exception {
+    NSArray level = new NSArray(new NSString("leaf"));
+    for (int i = 0; i < 40; i++) {
+      level = new NSArray(level, level);
+    }
+
+    byte[] bytes = BinaryPropertyListWriter.writeToArray(level);
+
+    assertEquals(42, numberOfObjects(bytes));
+  }
+
+  /** Sets and the null object need version 1.0 of the binary format, which is not written yet. */
+  @Test
+  public void write_rejectsSetsAndNullValues() {
+    NSDictionary nullValue = new NSDictionary();
+    nullValue.getHashMap().put("key", null);
+    NSObject[] roots = {
+      new NSSet(new NSString("x")),
+      new NSArray(new NSString("x"), new NSSet()),
+      new NSArray(1),
+      new NSArray(new NSString("x"), nullValue),
+    };
+
+    for (NSObject root : roots) {
+      IOException ex =
+          assertThrows(IOException.class, () -> BinaryPropertyListWriter.writeToArray(root));
+      assertTrue(ex.getMessage().contains("v1.0"), ex.getMessage());
+    }
+  }
+
+  private static long numberOfObjects(byte[] bytes) {
+    return ByteBuffer.wrap(bytes, bytes.length - 24, 8).getLong();
   }
 
   @Test

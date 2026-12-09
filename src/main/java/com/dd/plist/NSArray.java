@@ -274,9 +274,10 @@ public class NSArray extends NSObject {
 
   @Override
   void assignIDs(BinaryPropertyListWriter out) {
-    super.assignIDs(out);
-    for (NSObject obj : this.array) {
-      obj.assignIDs(out);
+    if (out.assignID(this)) {
+      for (NSObject obj : this.array) {
+        NSNull.wrap(obj).assignIDs(out);
+      }
     }
   }
 
@@ -284,7 +285,7 @@ public class NSArray extends NSObject {
   void toBinary(BinaryPropertyListWriter out) throws IOException {
     out.writeIntHeader(0xA, this.array.length);
     for (NSObject obj : this.array) {
-      out.writeID(out.getID(obj));
+      out.writeID(out.getID(NSNull.wrap(obj)));
     }
   }
 
