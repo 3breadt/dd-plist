@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.dd.plist.*;
 import java.io.*;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -272,6 +273,141 @@ public class IssueTest {
     return Stream.of(Objects.requireNonNull(new File("test-files/github-issue82/").listFiles()))
         .filter(Objects::nonNull)
         .map(Arguments::of);
+  }
+
+  @Test
+  public void testGhsa2w5w_ExponentialHashingOfSharedReferencesInBinarySet() throws Exception {
+    // An array chain in which each array references the previous one twice, inside a set
+    File plistFile = new File("test-files/ghsa-2w5w-r4rc-9c47.plist");
+    assertThrows(PropertyListFormatException.class, () -> PropertyListParser.parse(plistFile));
+
+    // The same chain outside a set expands to too many objects as well
+    File noSetFile = new File("test-files/ghsa-2w5w-r4rc-9c47-no-set.plist");
+    assertThrows(PropertyListFormatException.class, () -> PropertyListParser.parse(noSetFile));
+  }
+
+  @Test
+  public void testGhsa2w5w_ExponentialComparisonOfEqualSharedReferenceChainsInBinarySet() {
+    // Two separate but equal array chains in one set, which the set would compare in full
+    File plistFile = new File("test-files/ghsa-2w5w-r4rc-9c47-two-chains.plist");
+    assertThrows(PropertyListFormatException.class, () -> PropertyListParser.parse(plistFile));
+  }
+
+  @Test
+  public void testGhsa2w5w_RepeatedContainerReferencesAreLimited() throws Exception {
+    // Two references per level add 524,267 objects at 18 levels and 1,048,554 at 19 levels
+    assertInstanceOf(
+        NSArray.class, BinaryPropertyListParser.parse(sharedReferenceChain(18, 2, false)));
+    assertThrows(
+        PropertyListFormatException.class,
+        () -> BinaryPropertyListParser.parse(sharedReferenceChain(19, 2, false)));
+
+    // Many references on few levels stay below the limit: 14 on each of 5 levels add 579,176
+    assertInstanceOf(
+        NSArray.class, BinaryPropertyListParser.parse(sharedReferenceChain(5, 14, false)));
+  }
+
+  @Test
+  public void testGhsa2w5w_RepeatedContainerReferencesAreRejectedInsideSets() throws Exception {
+    // A set can hold an array that references a number twice, but not an array that does the same
+    // with another array
+    assertInstanceOf(NSSet.class, BinaryPropertyListParser.parse(sharedReferenceChain(1, 2, true)));
+    assertThrows(
+        PropertyListFormatException.class,
+        () -> BinaryPropertyListParser.parse(sharedReferenceChain(2, 2, true)));
+  }
+
+  @Test
+  public void testGhsa2w5w_RepeatedContainerReferenceIsAcceptedAfterSet() throws Exception {
+    int[] zero = {0x10, 0};
+    int[] pair = {0xA2, 0, 0}; // [zero, zero]
+    int[] set = {0xC1, 1}; // {pair}
+    int[] root = {0xA2, 2, 1}; // [set, pair]
+
+    NSArray array =
+        (NSArray) BinaryPropertyListParser.parse(binaryPropertyList(zero, pair, set, root));
+    assertSame(((NSSet) array.objectAtIndex(0)).anyObject(), array.objectAtIndex(1));
+  }
+
+  @Test
+  public void testGhsa2w5w_RepeatedContainerReferenceIsRejectedInOuterSetAfterNestedSet() {
+    int[] zero = {0x10, 0};
+    int[] pair = {0xA2, 0, 0}; // [zero, zero]
+    int[] innerSet = {0xC1, 0}; // {zero}
+    int[] pairs = {0xA2, 1, 1}; // [pair, pair]
+    int[] outerSet = {0xC2, 2, 3}; // {innerSet, pairs}
+
+    PropertyListFormatException ex =
+        assertThrows(
+            PropertyListFormatException.class,
+            () ->
+                BinaryPropertyListParser.parse(
+                    binaryPropertyList(zero, pair, innerSet, pairs, outerSet)));
+    assertTrue(ex.getMessage().contains("referenced more than once"));
+  }
+
+  @Test
+  public void testGhsa2w5w_ContainerParsedOutsideSetIsRejectedInsideSet() {
+    int[] zero = {0x10, 0};
+    int[] pair = {0xA2, 0, 0}; // [zero, zero]
+    int[] set = {0xC1, 1}; // {pair}
+    int[] root = {0xA2, 1, 2}; // [pair, set]
+
+    PropertyListFormatException ex =
+        assertThrows(
+            PropertyListFormatException.class,
+            () -> BinaryPropertyListParser.parse(binaryPropertyList(zero, pair, set, root)));
+    assertTrue(ex.getMessage().contains("referenced more than once"));
+  }
+
+  /**
+   * Builds a binary property list with an integer and a chain of arrays on top of it, each of which
+   * references the previous object the given number of times (at most 14). Optionally, a set
+   * holding the chain is the root object.
+   */
+  private static byte[] sharedReferenceChain(int depth, int references, boolean inSet) {
+    int[][] objects = new int[depth + (inSet ? 2 : 1)][];
+    objects[0] = new int[] {0x10, 0};
+    for (int i = 1; i <= depth; i++) {
+      objects[i] = new int[references + 1];
+      objects[i][0] = 0xA0 + references;
+      for (int reference = 1; reference <= references; reference++) {
+        objects[i][reference] = i - 1;
+      }
+    }
+    if (inSet) {
+      objects[depth + 1] = new int[] {0xC1, depth};
+    }
+
+    return binaryPropertyList(objects);
+  }
+
+  /**
+   * Builds a binary property list from the bytes of its objects, the last of which is the root
+   * object. Object references and offsets take one byte each.
+   */
+  private static byte[] binaryPropertyList(int[]... objects) {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    out.write(new byte[] {'b', 'p', 'l', 'i', 's', 't', '0', '0'}, 0, 8);
+    int[] offsets = new int[objects.length];
+    for (int i = 0; i < objects.length; i++) {
+      offsets[i] = out.size();
+      for (int objectByte : objects[i]) {
+        out.write(objectByte);
+      }
+    }
+
+    int offsetTableOffset = out.size();
+    for (int offset : offsets) {
+      out.write(offset);
+    }
+
+    ByteBuffer trailer = ByteBuffer.allocate(32);
+    trailer.position(6);
+    trailer.put((byte) 1).put((byte) 1);
+    trailer.putLong(objects.length).putLong(objects.length - 1).putLong(offsetTableOffset);
+    out.write(trailer.array(), 0, 32);
+    return out.toByteArray();
   }
 
   private static String readInputStream(InputStream s, Charset charset) throws IOException {

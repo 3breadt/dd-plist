@@ -60,6 +60,16 @@ public final class BinaryPropertyListParser {
   private static final int SET_TYPE = 0x0C;
   private static final int DICTIONARY_TYPE = 0x0D;
 
+  /**
+   * The number of objects that repeated references to arrays, dictionaries and sets may add to the
+   * parsed object tree. An array, dictionary or set that is referenced more than once is parsed
+   * only once, but it occurs in the object tree once per reference, together with everything it
+   * contains. Nesting such references lets a small file describe an exponentially large tree
+   * (GHSA-2w5w-r4rc-9c47). Only writers that merge equal containers produce such references; Core
+   * Foundation does not.
+   */
+  private static final int MAX_SHARED_CONTAINER_OBJECTS = 1_000_000;
+
   /** Major version of the property list format */
   @SuppressWarnings(
       "FieldCanBeLocal") // Useful when the features of different format versions are implemented
@@ -80,6 +90,21 @@ public final class BinaryPropertyListParser {
   private int numObjects;
   private int offsetTableOffset;
   private final HashMap<Integer, NSObject> parsedObjects = new HashMap<>();
+
+  /**
+   * The number of objects that each parsed array, dictionary and set stands for in the object tree,
+   * by object reference: itself and everything it contains. Empty ones have no entry.
+   */
+  private final HashMap<Integer, Long> expandedSizes = new HashMap<>();
+
+  /** The number of objects in the object tree parsed so far, counting every occurrence. */
+  private long expandedObjectCount;
+
+  /** How many of those objects were added by repeated references to containers. */
+  private long sharedContainerObjectCount;
+
+  /** The number of sets that are currently being parsed, as sets can be nested. */
+  private int setDepth;
 
   /**
    * Protected constructor so that instantiation is fully controlled by the static parse methods.
@@ -335,7 +360,8 @@ public final class BinaryPropertyListParser {
 
   /**
    * Parses an object inside the currently parsed binary property list. For the format specification
-   * check <a href="http://www.opensource.apple.com/source/CF/CF-855.17/CFBinaryPList.c">Apple's
+   * check <a
+   * href="https://github.com/apple-oss-distributions/CF/blob/CF-855.17/CFBinaryPList.c">Apple's
    * binary property list parser implementation</a>.
    *
    * @param stack The stack to keep track of parsed objects and detect cyclic references.
@@ -348,8 +374,12 @@ public final class BinaryPropertyListParser {
     stack = stack.push(obj);
 
     if (this.parsedObjects.containsKey(obj)) {
+      this.countRepeatedReference(obj);
       return this.parsedObjects.get(obj);
     }
+
+    // The objects that this object contains are counted while it is parsed
+    long countBefore = this.expandedObjectCount;
 
     int offset = this.getObjectOffset(obj);
     LocationInformation loc = new BinaryLocationInformation(obj, offset);
@@ -430,8 +460,46 @@ public final class BinaryPropertyListParser {
       result.setLocationInformation(loc);
     }
 
+    long expandedSize = ++this.expandedObjectCount - countBefore;
+    if (expandedSize > 1) {
+      this.expandedSizes.put(obj, expandedSize);
+    }
+
     this.parsedObjects.put(obj, result);
     return result;
+  }
+
+  /**
+   * Counts another reference to an object that has already been parsed, and limits what repeated
+   * references to arrays, dictionaries and sets add to the object tree.
+   *
+   * @param obj The object ID.
+   * @throws PropertyListFormatException When the reference is inside a set or exceeds the limit.
+   * @see #MAX_SHARED_CONTAINER_OBJECTS
+   */
+  private void countRepeatedReference(int obj) throws PropertyListFormatException {
+    long expandedSize = this.expandedSizes.getOrDefault(obj, 1L);
+    this.expandedObjectCount += expandedSize;
+    if (expandedSize == 1) {
+      // Not a container, or an empty one: the tree only grows by the reference itself
+      return;
+    }
+
+    if (this.setDepth > 0) {
+      // A set hashes and compares its elements when they are added, which walks all they contain
+      throw new PropertyListFormatException(
+          "The binary property list contains a set with an array, dictionary or set in it that is"
+              + " referenced more than once.");
+    }
+
+    this.sharedContainerObjectCount += expandedSize;
+    if (this.sharedContainerObjectCount > MAX_SHARED_CONTAINER_OBJECTS) {
+      throw new PropertyListFormatException(
+          "The binary property list contains repeated references to arrays, dictionaries or sets"
+              + " that expand to more than "
+              + MAX_SHARED_CONTAINER_OBJECTS
+              + " objects.");
+    }
   }
 
   private NSDate parseDate(int offset, int objInfo) throws PropertyListFormatException {
@@ -534,6 +602,7 @@ public final class BinaryPropertyListParser {
 
     NSSet set = new NSSet(ordered);
     HashSet<Integer> addedObjectReferences = new HashSet<>();
+    this.setDepth++;
     for (int i = 0; i < length; i++) {
       int objRef = this.parseObjectReferenceFromList(setOffset, i);
       if (addedObjectReferences.add(objRef)) {
@@ -541,6 +610,7 @@ public final class BinaryPropertyListParser {
       }
     }
 
+    this.setDepth--;
     return set;
   }
 

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- The binary parser rejects property lists in which repeated references to arrays, dictionaries
+  and sets add more than 1,000,000 objects to the object tree, and property lists in which a set
+  contains an array, dictionary or set that is referenced more than once. A file of a few hundred
+  bytes with such references could keep `PropertyListParser.parse` busy for hours, and converting
+  or saving the parsed result took just as long (GHSA-2w5w-r4rc-9c47).
+
 ### Added
 
 - `NSDate` keeps the exact time interval since the reference date (2001-01-01 00:00:00 UTC) that
