@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   contains an array, dictionary or set that is referenced more than once. A file of a few hundred
   bytes with such references could keep `PropertyListParser.parse` busy for hours, and converting
   or saving the parsed result took just as long (GHSA-2w5w-r4rc-9c47).
+- Adding an array, dictionary or set to an `NSSet` no longer takes time proportional to everything
+  it contains, and adding many elements that look alike no longer compares each new element with
+  all of them.
 
 ### Added
 

@@ -35,7 +35,7 @@ import java.util.*;
  */
 public class NSSet extends NSObject {
 
-  private final Set<NSObject> set;
+  private final Set<Key> set;
 
   private boolean ordered = false;
 
@@ -94,7 +94,7 @@ public class NSSet extends NSObject {
    * @param obj The object to add.
    */
   public synchronized void addObject(NSObject obj) {
-    this.set.add(NSNull.wrap(obj));
+    this.set.add(new Key(NSNull.wrap(obj)));
   }
 
   /**
@@ -103,7 +103,7 @@ public class NSSet extends NSObject {
    * @param obj The object to remove.
    */
   public synchronized void removeObject(NSObject obj) {
-    this.set.remove(NSNull.wrap(obj));
+    this.set.remove(new Key(NSNull.wrap(obj)));
   }
 
   /**
@@ -112,7 +112,7 @@ public class NSSet extends NSObject {
    * @return An array of all objects in the set.
    */
   public synchronized NSObject[] allObjects() {
-    return this.set.stream().map(NSNull::unwrap).toArray(NSObject[]::new);
+    return this.set.stream().map(key -> NSNull.unwrap(key.obj)).toArray(NSObject[]::new);
   }
 
   /**
@@ -122,7 +122,7 @@ public class NSSet extends NSObject {
    */
   public synchronized NSObject anyObject() {
     if (this.set.isEmpty()) return null;
-    else return NSNull.unwrap(this.set.iterator().next());
+    else return NSNull.unwrap(this.set.iterator().next().obj);
   }
 
   /**
@@ -132,7 +132,7 @@ public class NSSet extends NSObject {
    * @return <code>true</code>, when the object was found, <code>false</code> otherwise.
    */
   public boolean containsObject(NSObject obj) {
-    return this.set.contains(NSNull.wrap(obj));
+    return this.set.contains(new Key(NSNull.wrap(obj)));
   }
 
   /**
@@ -143,8 +143,8 @@ public class NSSet extends NSObject {
    * @return The object if it is present, <code>null</code> otherwise.
    */
   public synchronized NSObject member(NSObject obj) {
-    for (NSObject o : this.set) {
-      if (o.equals(NSNull.wrap(obj))) return o;
+    for (Key key : this.set) {
+      if (key.obj.equals(NSNull.wrap(obj))) return key.obj;
     }
     return null;
   }
@@ -157,8 +157,8 @@ public class NSSet extends NSObject {
    *     otherwise.
    */
   public synchronized boolean intersectsSet(NSSet otherSet) {
-    for (NSObject o : this.set) {
-      if (otherSet.containsObject(o)) return true;
+    for (Key key : this.set) {
+      if (otherSet.containsObject(key.obj)) return true;
     }
     return false;
   }
@@ -171,8 +171,8 @@ public class NSSet extends NSObject {
    *     false</code> otherwise.
    */
   public synchronized boolean isSubsetOfSet(NSSet otherSet) {
-    for (NSObject o : this.set) {
-      if (!otherSet.containsObject(o)) return false;
+    for (Key key : this.set) {
+      if (!otherSet.containsObject(key.obj)) return false;
     }
     return true;
   }
@@ -184,13 +184,18 @@ public class NSSet extends NSObject {
    * @return The iterator for the set.
    */
   public synchronized Iterator<NSObject> objectIterator() {
-    return this.set.stream().map(NSNull::unwrap).iterator();
+    return this.set.stream().map(key -> NSNull.unwrap(key.obj)).iterator();
   }
 
   @Override
   public int hashCode() {
+    int elementHashes = 0;
+    for (Key key : this.set) {
+      elementHashes += key.obj.hashCode();
+    }
+
     int hash = 7;
-    hash = 29 * hash + (this.set != null ? this.set.hashCode() : 0);
+    hash = 29 * hash + elementHashes;
     return hash;
   }
 
@@ -247,8 +252,8 @@ public class NSSet extends NSObject {
   public NSSet clone() {
     NSObject[] clonedSet = new NSObject[this.set.size()];
     int i = 0;
-    for (NSObject element : this.set) {
-      clonedSet[i++] = element.clone();
+    for (Key key : this.set) {
+      clonedSet[i++] = key.obj.clone();
     }
 
     return new NSSet(this.ordered, clonedSet);
@@ -257,8 +262,8 @@ public class NSSet extends NSObject {
   @Override
   public Object toJavaObject() {
     Set<Object> clonedSet = this.ordered ? new TreeSet<>() : new LinkedHashSet<>(this.set.size());
-    for (NSObject o : this.set) {
-      clonedSet.add(o.toJavaObject());
+    for (Key key : this.set) {
+      clonedSet.add(key.obj.toJavaObject());
     }
     return clonedSet;
   }
@@ -278,8 +283,8 @@ public class NSSet extends NSObject {
   @Override
   void assignIDs(BinaryPropertyListWriter out) {
     super.assignIDs(out);
-    for (NSObject obj : this.set) {
-      obj.assignIDs(out);
+    for (Key key : this.set) {
+      key.obj.assignIDs(out);
     }
   }
 
@@ -290,8 +295,8 @@ public class NSSet extends NSObject {
     } else {
       out.writeIntHeader(0xC, this.set.size());
     }
-    for (NSObject obj : this.set) {
-      out.writeID(out.getID(obj));
+    for (Key key : this.set) {
+      out.writeID(out.getID(key.obj));
     }
   }
 
@@ -306,5 +311,65 @@ public class NSSet extends NSObject {
   @Override
   void toASCII(StringBuilder ascii, int level, boolean gnuStep) {
     new NSArray(this.allObjects()).toASCII(ascii, level, gnuStep);
+  }
+
+  /**
+   * A set element. Its hash covers a container's direct elements only, with nested containers
+   * contributing just their size, so hashing an element never walks its whole object tree. It is
+   * comparable so that hash sets can keep elements with equal hashes in a search tree instead of
+   * comparing a new element against each of them.
+   */
+  private static final class Key implements Comparable<Key> {
+    final NSObject obj;
+
+    Key(NSObject obj) {
+      this.obj = obj;
+    }
+
+    @Override
+    public int hashCode() {
+      int hash = 0;
+      if (this.obj instanceof NSArray) {
+        for (NSObject element : ((NSArray) this.obj).getArray()) {
+          hash = 31 * hash + shallowHash(element);
+        }
+      } else if (this.obj instanceof NSDictionary) {
+        for (Map.Entry<String, NSObject> entry :
+            ((NSDictionary) this.obj).getHashMap().entrySet()) {
+          hash += entry.getKey().hashCode() ^ shallowHash(entry.getValue());
+        }
+      } else if (this.obj instanceof NSSet) {
+        for (Key key : ((NSSet) this.obj).set) {
+          hash += shallowHash(key.obj);
+        }
+      } else {
+        hash = this.obj.hashCode();
+      }
+
+      return hash;
+    }
+
+    private static int shallowHash(NSObject obj) {
+      if (obj instanceof NSArray) {
+        return ((NSArray) obj).count();
+      } else if (obj instanceof NSDictionary) {
+        return ((NSDictionary) obj).count();
+      } else if (obj instanceof NSSet) {
+        return ((NSSet) obj).count();
+      } else {
+        return Objects.hashCode(obj);
+      }
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      return other instanceof Key
+          && (this.obj == ((Key) other).obj || this.obj.equals(((Key) other).obj));
+    }
+
+    @Override
+    public int compareTo(Key other) {
+      return this.obj.compareTo(other.obj);
+    }
   }
 }
