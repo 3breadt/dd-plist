@@ -279,18 +279,24 @@ public class IssueTest {
   public void testGhsa2w5w_ExponentialHashingOfSharedReferencesInBinarySet() throws Exception {
     // An array chain in which each array references the previous one twice, inside a set
     File plistFile = new File("test-files/ghsa-2w5w-r4rc-9c47.plist");
-    assertThrows(PropertyListFormatException.class, () -> PropertyListParser.parse(plistFile));
+    PropertyListFormatException inSet =
+        assertThrows(PropertyListFormatException.class, () -> PropertyListParser.parse(plistFile));
+    assertTrue(inSet.getMessage().contains("referenced more than once"));
 
     // The same chain outside a set expands to too many objects as well
     File noSetFile = new File("test-files/ghsa-2w5w-r4rc-9c47-no-set.plist");
-    assertThrows(PropertyListFormatException.class, () -> PropertyListParser.parse(noSetFile));
+    PropertyListFormatException noSet =
+        assertThrows(PropertyListFormatException.class, () -> PropertyListParser.parse(noSetFile));
+    assertTrue(noSet.getMessage().contains("more than 1000000 objects"));
   }
 
   @Test
   public void testGhsa2w5w_ExponentialComparisonOfEqualSharedReferenceChainsInBinarySet() {
     // Two separate but equal array chains in one set, which the set would compare in full
     File plistFile = new File("test-files/ghsa-2w5w-r4rc-9c47-two-chains.plist");
-    assertThrows(PropertyListFormatException.class, () -> PropertyListParser.parse(plistFile));
+    PropertyListFormatException ex =
+        assertThrows(PropertyListFormatException.class, () -> PropertyListParser.parse(plistFile));
+    assertTrue(ex.getMessage().contains("referenced more than once"));
   }
 
   @Test
@@ -361,12 +367,92 @@ public class IssueTest {
   }
 
   /**
+   * Array i of the chain stands for 2^(i+1) - 1 objects, so parsing array 18 adds 524,267 objects.
+   * The root array references nine arrays of the chain once more, which adds another 475,728. A
+   * dictionary that stands for 3 objects and a set that stands for 2 fill up the remaining 5.
+   */
+  @Test
+  public void testGhsa2w5w_RepeatedContainerReferencesMayAddExactlyOneMillionObjects()
+      throws Exception {
+    int[] key = {0x51, 'k'}; // object 19
+    int[] dictionary = {0xD1, 19, 0}; // object 20: {k = 0}
+    int[] set = {0xC1, 0}; // object 21: {0}
+
+    // Second dictionary reference: + 3, second set reference: + 2, 1,000,000 in total
+    int[] atLimit = {0xAD, 18, 17, 16, 15, 13, 8, 5, 3, 2, 20, 20, 21, 21};
+    assertInstanceOf(
+        NSArray.class,
+        BinaryPropertyListParser.parse(sharedReferenceChain(18, 2, key, dictionary, set, atLimit)));
+
+    // Second to fourth set reference: + 6, 1,000,001 in total
+    int[] overLimit = {0xAD, 18, 17, 16, 15, 13, 8, 5, 3, 2, 21, 21, 21, 21};
+    PropertyListFormatException ex =
+        assertThrows(
+            PropertyListFormatException.class,
+            () ->
+                BinaryPropertyListParser.parse(
+                    sharedReferenceChain(18, 2, key, dictionary, set, overLimit)));
+    assertTrue(ex.getMessage().contains("more than 1000000 objects"));
+  }
+
+  @Test
+  public void testGhsa2w5w_RepeatedDictionaryAndSetReferencesAreRejectedInsideSets()
+      throws Exception {
+    int[] zero = {0x10, 0};
+    int[] key = {0x51, 'k'};
+    int[] dictionary = {0xD1, 1, 0}; // object 2: {k = 0}
+    int[] set = {0xC1, 0}; // object 3: {0}
+
+    // Outside a set, both can be referenced more than once
+    int[] array = {0xA4, 2, 2, 3, 3};
+    NSArray parsed =
+        (NSArray)
+            BinaryPropertyListParser.parse(binaryPropertyList(zero, key, dictionary, set, array));
+    assertSame(parsed.objectAtIndex(0), parsed.objectAtIndex(1));
+    assertSame(parsed.objectAtIndex(2), parsed.objectAtIndex(3));
+
+    // Inside a set, neither can
+    int[] outerSet = {0xC1, 4}; // object 5: {object 4}
+    for (int[] inner : new int[][] {{0xA2, 2, 2}, {0xA2, 3, 3}}) {
+      PropertyListFormatException ex =
+          assertThrows(
+              PropertyListFormatException.class,
+              () ->
+                  BinaryPropertyListParser.parse(
+                      binaryPropertyList(zero, key, dictionary, set, inner, outerSet)));
+      assertTrue(ex.getMessage().contains("referenced more than once"));
+    }
+  }
+
+  /** A set parses each of its object references only once, so this is no repeated reference. */
+  @Test
+  public void testGhsa2w5w_SetThatListsTheSameContainerTwiceIsAccepted() throws Exception {
+    int[] zero = {0x10, 0};
+    int[] pair = {0xA2, 0, 0}; // [zero, zero]
+    int[] set = {0xC2, 1, 1}; // {pair, pair}
+
+    NSSet parsed = (NSSet) BinaryPropertyListParser.parse(binaryPropertyList(zero, pair, set));
+    assertEquals(1, parsed.count());
+  }
+
+  /**
    * Builds a binary property list with an integer and a chain of arrays on top of it, each of which
    * references the previous object the given number of times (at most 14). Optionally, a set
    * holding the chain is the root object.
    */
   private static byte[] sharedReferenceChain(int depth, int references, boolean inSet) {
-    int[][] objects = new int[depth + (inSet ? 2 : 1)][];
+    return inSet
+        ? sharedReferenceChain(depth, references, new int[] {0xC1, depth})
+        : sharedReferenceChain(depth, references);
+  }
+
+  /**
+   * Builds a binary property list with an integer as object 0 and a chain of arrays on top of it as
+   * objects 1 to depth, each of which references the previous object the given number of times (at
+   * most 14). The given objects follow the chain, and the last object is the root object.
+   */
+  private static byte[] sharedReferenceChain(int depth, int references, int[]... moreObjects) {
+    int[][] objects = new int[depth + 1 + moreObjects.length][];
     objects[0] = new int[] {0x10, 0};
     for (int i = 1; i <= depth; i++) {
       objects[i] = new int[references + 1];
@@ -375,10 +461,8 @@ public class IssueTest {
         objects[i][reference] = i - 1;
       }
     }
-    if (inSet) {
-      objects[depth + 1] = new int[] {0xC1, depth};
-    }
 
+    System.arraycopy(moreObjects, 0, objects, depth + 1, moreObjects.length);
     return binaryPropertyList(objects);
   }
 
