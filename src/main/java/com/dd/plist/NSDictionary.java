@@ -25,7 +25,6 @@ package com.dd.plist;
 
 import java.io.IOException;
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * The NSDictionary class is a collection of NSObject instances that are identified by strings. It
@@ -338,21 +337,22 @@ public class NSDictionary extends NSObject implements Map<String, NSObject> {
       return 0;
     } else if (o instanceof NSDictionary) {
       NSDictionary other = (NSDictionary) o;
-
-      long uniqueForMe =
-          this.dict.keySet().stream().filter(e -> !other.dict.containsKey(e)).count();
-      long uniqueForOther =
-          other.dict.keySet().stream().filter(e -> !this.dict.containsKey(e)).count();
-
-      int keyDifference = Long.compare(uniqueForMe, uniqueForOther);
-      if (keyDifference != 0) {
-        return keyDifference;
+      if (other.count() != this.count()) {
+        return Integer.compare(this.count(), other.count());
       }
 
-      for (String key :
-          this.dict.keySet().stream()
-              .sorted(String::compareTo)
-              .collect(Collectors.toCollection(LinkedList::new))) {
+      String[] keys = this.allKeys();
+      String[] otherKeys = other.allKeys();
+      Arrays.sort(keys);
+      Arrays.sort(otherKeys);
+      for (int i = 0; i < keys.length; i++) {
+        int keyDifference = keys[i].compareTo(otherKeys[i]);
+        if (keyDifference != 0) {
+          return keyDifference;
+        }
+      }
+
+      for (String key : keys) {
         int itemDifference = this.objectForKey(key).compareTo(other.objectForKey(key));
         if (itemDifference != 0) {
           return itemDifference;

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.dd.plist.NSDictionary;
 import com.dd.plist.NSSet;
 import com.dd.plist.NSString;
 import org.junit.jupiter.api.Test;
@@ -46,5 +47,20 @@ public class NSSetTest {
     set.addObject(null);
 
     assertNull(set.allObjects()[0]);
+  }
+
+  @Test
+  public void init_orderedSetOfDictionariesWithDifferentKeys_ordersByKey() {
+    NSDictionary a = new NSDictionary();
+    a.put("a", 1);
+    NSDictionary b = new NSDictionary();
+    b.put("b", 1);
+
+    NSSet set = new NSSet(true, b, a);
+
+    assertEquals(2, set.count());
+    assertEquals(a, set.allObjects()[0]);
+    assertTrue(a.compareTo(b) < 0);
+    assertTrue(b.compareTo(a) > 0);
   }
 }
