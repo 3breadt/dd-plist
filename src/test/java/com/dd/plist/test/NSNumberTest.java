@@ -8,6 +8,7 @@ import com.dd.plist.BinaryPropertyListParser;
 import com.dd.plist.BinaryPropertyListWriter;
 import com.dd.plist.NSDictionary;
 import com.dd.plist.NSNumber;
+import com.dd.plist.NSSet;
 import com.dd.plist.PropertyListParser;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -296,5 +297,18 @@ public class NSNumberTest {
     assertNotEquals(new NSNumber(1), new NSNumber(true));
     assertNotEquals(new NSNumber(1.0), new NSNumber(true));
     assertEquals(new NSNumber(1), new NSNumber(1L));
+  }
+
+  /** Only equal numbers compare as equal, so that ordered sets and hash sets keep distinct ones. */
+  @Test
+  public void compareTo_distinctNumbersWithEqualDoubleValues_areNotEqual() {
+    NSNumber big = new NSNumber(1L << 53);
+    NSNumber bigger = new NSNumber((1L << 53) + 1);
+    assertTrue(big.compareTo(bigger) < 0);
+    assertTrue(bigger.compareTo(big) > 0);
+    assertTrue(new NSNumber(1).compareTo(new NSNumber(1.0)) < 0);
+    assertTrue(new NSNumber(1.0).compareTo(new NSNumber(true)) < 0);
+    assertEquals(0, new NSNumber(1).compareTo(new NSNumber(1L)));
+    assertEquals(2, new NSSet(true, big, bigger).count());
   }
 }

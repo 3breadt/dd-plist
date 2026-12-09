@@ -45,6 +45,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   was truncated to whole milliseconds instead of rounded. For example, 2001-01-01T00:00:01.001Z
   was read as 2001-01-01T00:00:01Z. Time intervals beyond the range of `java.util.Date` no longer
   overflow (#106).
+- `NSNumber.compareTo` treated distinct numbers as equal when they had the same `double` value,
+  such as the integers 2^53 and 2^53 + 1, or the integer 1 and the real number 1.0. An ordered
+  `NSSet` kept only one of them. Numbers are now ordered by value, then by type.
 
 ## [1.31.0] - 2026-10-07
 

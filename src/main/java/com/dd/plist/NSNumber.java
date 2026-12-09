@@ -452,8 +452,14 @@ public class NSNumber extends NSObject {
     if (o == this) {
       return 0;
     } else if (o instanceof NSNumber) {
+      // Order by value, then by type, so that only equal numbers compare as equal. Integers are
+      // compared exactly, as distinct large integers can have the same double value.
       NSNumber other = (NSNumber) o;
-      return Double.compare(this.doubleValue, other.doubleValue);
+      int result =
+          this.type == INTEGER && other.type == INTEGER
+              ? Long.compare(this.longValue, other.longValue)
+              : Double.compare(this.doubleValue, other.doubleValue);
+      return result != 0 ? result : Integer.compare(this.type, other.type);
     } else {
       return this.getClass().getName().compareTo(o.getClass().getName());
     }
