@@ -240,14 +240,10 @@
       <plugin>
         <groupId>org.sonatype.central</groupId>
         <artifactId>central-publishing-maven-plugin</artifactId>
-        <version>0.10.0</version>
+        <version>0.12.0</version>
         <extensions>true</extensions>
         <configuration>
           <publishingServerId>central</publishingServerId>
-          <!-- Diese System-Property verhindert das Erzeugen von .locks im Staging-Verzeichnis -->
-          <systemPropertyVariables>
-            <aether.named.locks.file.factory.nop>true</aether.named.locks.file.factory.nop>
-          </systemPropertyVariables>
         </configuration>
       </plugin>
     </plugins>
