@@ -27,6 +27,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -38,6 +39,7 @@ import java.util.Objects;
  *     NSData documentation</a>
  */
 public class NSData extends NSObject {
+  private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
 
   private final byte[] bytes;
 
@@ -59,9 +61,20 @@ public class NSData extends NSObject {
   public NSData(String base64) throws IOException {
     // Remove all white spaces from the string so that it is parsed completely
     // and not just until the first white space occurs.
-    String data = base64.replaceAll("\\s+", "");
+    // Characters outside ISO-8859-1 become '?', which the decoder rejects.
+    byte[] data = base64.getBytes(StandardCharsets.ISO_8859_1);
+    int length = 0;
+    for (byte b : data) {
+      // Space, tab, line feed, vertical tab, form feed and carriage return
+      if (b != ' ' && (b < '\t' || b > '\r')) {
+        data[length++] = b;
+      }
+    }
+
     try {
-      this.bytes = java.util.Base64.getDecoder().decode(data);
+      this.bytes =
+          java.util.Base64.getDecoder()
+              .decode(length == data.length ? data : Arrays.copyOf(data, length));
     } catch (IllegalArgumentException ex) {
       throw new IOException("The given string is not properly Base64 encoded.", ex);
     }
@@ -202,8 +215,7 @@ public class NSData extends NSObject {
     int indexOfLastNewLine = ascii.lastIndexOf(NEWLINE);
     for (int i = 0; i < this.bytes.length; i++) {
       int b = this.bytes[i] & 0xFF;
-      if (b < 16) ascii.append('0');
-      ascii.append(Integer.toHexString(b));
+      ascii.append(HEX_DIGITS[b >> 4]).append(HEX_DIGITS[b & 0xF]);
       if (ascii.length() - indexOfLastNewLine > ASCII_LINE_LENGTH) {
         ascii.append(NEWLINE);
         indexOfLastNewLine = ascii.length();
