@@ -48,6 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Improved speed of writing XML and ASCII property lists to a stream or file.
 - Improved speed of reading NSData from XML property lists and of writing NSData to ASCII property
   lists.
+- Improved speed of reading real numbers from XML and GNUstep ASCII property lists.
 
 ### Fixed
 

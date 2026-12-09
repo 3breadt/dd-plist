@@ -149,24 +149,27 @@ public class NSNumber extends NSObject {
       this.longValue = 0;
       this.type = REAL;
     } else {
-      try {
-        long l;
-        if (text.startsWith("0x")) {
-          l = Long.parseLong(text.substring(2), 16);
-        } else {
-          l = Long.parseLong(text);
-        }
-        this.doubleValue = this.longValue = l;
-        this.type = INTEGER;
-      } catch (Exception ex) {
+      // A decimal integer has no '.', 'e' or 'E', so do not let Long.parseLong throw for such a
+      // text. A hexadecimal integer can have the digit e.
+      boolean hex = text.startsWith("0x");
+      if (hex || (text.indexOf('.') < 0 && text.indexOf('e') < 0 && text.indexOf('E') < 0)) {
         try {
-          this.doubleValue = Double.parseDouble(text);
-          this.longValue = (long) this.doubleValue;
-          this.type = REAL;
-        } catch (Exception ex2) {
-          throw new IllegalArgumentException(
-              "The given string neither represents a double, an int nor a boolean value.");
+          long l = hex ? Long.parseLong(text.substring(2), 16) : Long.parseLong(text);
+          this.doubleValue = this.longValue = l;
+          this.type = INTEGER;
+          return;
+        } catch (Exception ex) {
+          // Not an integer; it may be a real number, such as 1d or one beyond the range of long.
         }
+      }
+
+      try {
+        this.doubleValue = Double.parseDouble(text);
+        this.longValue = (long) this.doubleValue;
+        this.type = REAL;
+      } catch (Exception ex2) {
+        throw new IllegalArgumentException(
+            "The given string neither represents a double, an int nor a boolean value.");
       }
     }
   }

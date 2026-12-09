@@ -42,6 +42,23 @@ public class NSNumberTest {
     assertEquals(xml, binary);
   }
 
+  /** A hexadecimal integer can contain the digit e, which otherwise marks a real number. */
+  @Test
+  public void init_textDecidesBetweenIntegerAndReal() {
+    assertEquals(new NSNumber(5), new NSNumber("5"));
+    assertEquals(new NSNumber(-5), new NSNumber("-5"));
+    assertEquals(new NSNumber(0x1E), new NSNumber("0x1E"));
+    assertEquals(new NSNumber(0xe1), new NSNumber("0xe1"));
+    assertEquals(new NSNumber(5.0), new NSNumber("5.0"));
+    assertEquals(new NSNumber(1000.0), new NSNumber("1e3"));
+    assertEquals(new NSNumber(1000.0), new NSNumber("1E3"));
+    assertEquals(new NSNumber(5.0), new NSNumber("5d"));
+    assertEquals(new NSNumber(8.0), new NSNumber("0x1p3"));
+    assertEquals(new NSNumber(9.223372036854775808E18), new NSNumber("9223372036854775808"));
+    assertThrows(IllegalArgumentException.class, () -> new NSNumber("1.5.2"));
+    assertThrows(IllegalArgumentException.class, () -> new NSNumber("e"));
+  }
+
   @Test
   public void init_canHandleNaNString() {
     NSNumber nan = new NSNumber("nan");
