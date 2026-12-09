@@ -29,7 +29,10 @@ import java.io.InputStream;
 import java.util.LinkedList;
 import java.util.Queue;
 
-/** An input stream that filters the Byte Order Mark from the input. */
+/**
+ * An input stream that filters the Byte Order Mark from the input. {@code skip}, {@code mark} and
+ * {@code reset} go to the underlying stream unfiltered; do not use them.
+ */
 class ByteOrderMarkFilterInputStream extends FilterInputStream {
   private final boolean closeStream;
   private boolean readingBom = true;
@@ -69,6 +72,36 @@ class ByteOrderMarkFilterInputStream extends FilterInputStream {
     }
 
     return super.read();
+  }
+
+  @Override
+  public int read(byte[] b, int off, int len) throws IOException {
+    // Until the byte order mark is decided and the bytes consumed for that are handed out, give
+    // out one byte at a time through read(); a short read is allowed. That is at most 4 calls.
+    if (len > 0 && (this.readingBom || !this.consumedBytes.isEmpty())) {
+      int value = this.read();
+      if (value == -1) {
+        return -1;
+      }
+
+      b[off] = (byte) value;
+      return 1;
+    }
+
+    return super.read(b, off, len);
+  }
+
+  @Override
+  public int available() throws IOException {
+    int available = super.available();
+    if (this.readingBom) {
+      // The first bytes may be a byte order mark, which has at most 4 bytes.
+      return Math.max(0, available - 4);
+    }
+
+    // A consumed -1 is the end of the stream, not a byte.
+    int consumed = this.consumedBytes.size() - (this.consumedBytes.contains(-1) ? 1 : 0);
+    return (int) Math.min(Integer.MAX_VALUE, (long) consumed + available);
   }
 
   @Override
