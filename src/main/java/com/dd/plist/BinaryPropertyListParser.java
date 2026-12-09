@@ -32,7 +32,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.function.BiFunction;
@@ -91,16 +90,21 @@ public final class BinaryPropertyListParser {
   private int offsetTableOffset;
 
   /**
-   * The parsed objects by their offset. Object IDs that have the same offset in the offset table
-   * share one object, like in Core Foundation.
+   * For each object ID the lowest object ID that has the same offset in the offset table, or {@code
+   * null} if no two object IDs have the same offset. Object IDs that have the same offset share one
+   * object, like in Core Foundation, so parsed objects are kept under this ID.
    */
-  private final HashMap<Integer, NSObject> parsedObjects = new HashMap<>();
+  private int[] sharedObjectIds;
+
+  /** The parsed objects by their shared object ID. A null object is stored as {@code null}. */
+  private NSObject[] parsedObjects;
 
   /**
-   * The number of objects that each parsed array, dictionary and set stands for in the object tree,
-   * by object offset: itself and everything it contains. Empty ones have no entry.
+   * The number of objects that each parsed object stands for in the object tree, by shared object
+   * ID: itself and, for an array, dictionary or set, everything it contains. Zero for an object
+   * that has not been parsed yet.
    */
-  private final HashMap<Integer, Long> expandedSizes = new HashMap<>();
+  private long[] expandedSizes;
 
   /** The number of objects in the object tree parsed so far, counting every occurrence. */
   private long expandedObjectCount;
@@ -359,6 +363,11 @@ public final class BinaryPropertyListParser {
       this.offsetTableOffset = (int) offsetTableOffsetValue;
       int topObject = (int) topObjectValue;
 
+      // The trailer validation above limits the number of objects to the length of the data
+      this.sharedObjectIds = this.findSharedObjectIds();
+      this.parsedObjects = new NSObject[this.numObjects];
+      this.expandedSizes = new long[this.numObjects];
+
       return this.parseObject(ParsedObjectStack.empty(), topObject);
     } catch (ArithmeticException ex) {
       throw new PropertyListFormatException(
@@ -382,9 +391,11 @@ public final class BinaryPropertyListParser {
     // An object is identified by its offset, as object IDs that have the same offset share it
     int offset = this.getObjectOffset(obj);
     stack = stack.push(offset);
-    if (this.parsedObjects.containsKey(offset)) {
-      this.countRepeatedReference(offset);
-      return this.parsedObjects.get(offset);
+    int sharedId = this.sharedObjectIds == null ? obj : this.sharedObjectIds[obj];
+    long parsedSize = this.expandedSizes[sharedId];
+    if (parsedSize != 0) {
+      this.countRepeatedReference(parsedSize);
+      return this.parsedObjects[sharedId];
     }
 
     // The objects that this object contains are counted while it is parsed
@@ -466,25 +477,66 @@ public final class BinaryPropertyListParser {
       result.setLocationInformation(loc);
     }
 
-    long expandedSize = ++this.expandedObjectCount - countBefore;
-    if (expandedSize > 1) {
-      this.expandedSizes.put(offset, expandedSize);
+    this.expandedSizes[sharedId] = ++this.expandedObjectCount - countBefore;
+    this.parsedObjects[sharedId] = result;
+    return result;
+  }
+
+  /**
+   * Finds the object IDs that have the same offset in the offset table. The offsets are only
+   * compared here, {@link #getObjectOffset(int)} validates the offset of an object when it is
+   * parsed.
+   *
+   * @return For each object ID the lowest object ID that has the same offset, or {@code null} if no
+   *     two object IDs have the same offset.
+   */
+  private int[] findSharedObjectIds() {
+    // Writers store the objects in the order of their IDs, so the offsets normally increase
+    long previousOffset = -1;
+    int increasing = 0;
+    for (; increasing < this.numObjects; increasing++) {
+      long offset = this.readObjectOffset(increasing);
+      if (offset <= previousOffset) {
+        break;
+      }
+
+      previousOffset = offset;
     }
 
-    this.parsedObjects.put(offset, result);
-    return result;
+    if (increasing == this.numObjects) {
+      return null;
+    }
+
+    // Not sorted, as sorting can take quadratic time for crafted offsets before Java 14. A table of
+    // the valid offsets suffices: getObjectOffset rejects an object with an offset beyond the
+    // offset table before its shared ID is used.
+    int[] lowestIdsByOffset = new int[this.offsetTableOffset + 1]; // lowest ID + 1, 0 if none yet
+    int[] sharedIds = new int[this.numObjects];
+    for (int id = 0; id < this.numObjects; id++) {
+      long offset = this.readObjectOffset(id);
+      if (offset > this.offsetTableOffset) {
+        sharedIds[id] = id;
+      } else {
+        if (lowestIdsByOffset[(int) offset] == 0) {
+          lowestIdsByOffset[(int) offset] = id + 1;
+        }
+
+        sharedIds[id] = lowestIdsByOffset[(int) offset] - 1;
+      }
+    }
+
+    return sharedIds;
   }
 
   /**
    * Counts another reference to an object that has already been parsed, and limits what repeated
    * references to arrays, dictionaries and sets add to the object tree.
    *
-   * @param offset The offset of the object.
+   * @param expandedSize The number of objects that the object stands for in the object tree.
    * @throws PropertyListFormatException When the reference is inside a set or exceeds the limit.
    * @see #MAX_SHARED_CONTAINER_OBJECTS
    */
-  private void countRepeatedReference(int offset) throws PropertyListFormatException {
-    long expandedSize = this.expandedSizes.getOrDefault(offset, 1L);
+  private void countRepeatedReference(long expandedSize) throws PropertyListFormatException {
     this.expandedObjectCount += expandedSize;
     if (expandedSize == 1) {
       // Not a container, or an empty one: the tree only grows by the reference itself
@@ -767,8 +819,7 @@ public final class BinaryPropertyListParser {
     }
 
     // Validated as a long, as an offset of 2^31 or more is negative as an int
-    int startOffset = this.offsetTableOffset + obj * this.offsetSize;
-    long offset = parseUnsignedInt(this.bytes, startOffset, startOffset + this.offsetSize);
+    long offset = this.readObjectOffset(obj);
     if (offset > this.offsetTableOffset) {
       throw new PropertyListFormatException(
           "The given binary property list contains an invalid object offset ("
@@ -779,6 +830,17 @@ public final class BinaryPropertyListParser {
     }
 
     return (int) offset;
+  }
+
+  /**
+   * Reads the offset of an object from the offset table, without validating it.
+   *
+   * @param obj The object ID, which must be less than the number of objects.
+   * @return The offset, as an unsigned 32-bit value.
+   */
+  private long readObjectOffset(int obj) {
+    int startOffset = this.offsetTableOffset + obj * this.offsetSize;
+    return parseUnsignedInt(this.bytes, startOffset, startOffset + this.offsetSize);
   }
 
   /**

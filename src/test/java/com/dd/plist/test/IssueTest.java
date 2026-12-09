@@ -446,6 +446,34 @@ public class IssueTest {
     assertSame(array.objectAtIndex(0), array.objectAtIndex(999));
   }
 
+  /** Objects need not be stored in the order of their IDs, nor next to the IDs they share. */
+  @Test
+  public void testGhsa39xg_ObjectIdsWithTheSameOffsetShareOneObjectInAnyOrder() throws Exception {
+    int[] objectTable = {0x51, 'a', 0x51, 'b', 0xA4, 0, 1, 2, 3}; // "a", "b", array of IDs 0 to 3
+    NSArray array =
+        (NSArray)
+            BinaryPropertyListParser.parse(
+                binaryPropertyListWithOffsets(objectTable, 10, 8, 10, 8, 12));
+    NSString a = new NSString("a");
+    NSString b = new NSString("b");
+    assertEquals(new NSArray(b, a, b, a), array);
+    assertSame(array.objectAtIndex(0), array.objectAtIndex(2));
+    assertSame(array.objectAtIndex(1), array.objectAtIndex(3));
+  }
+
+  /** Object IDs whose shared offset is invalid are rejected like a single one. */
+  @Test
+  public void testGhsa39xg_ObjectIdsWithTheSameInvalidOffsetAreRejected() {
+    int[] objectTable = {0xA2, 0, 1}; // array of IDs 0 and 1, which both have the offset 0xFF
+    PropertyListFormatException ex =
+        assertThrows(
+            PropertyListFormatException.class,
+            () ->
+                BinaryPropertyListParser.parse(
+                    binaryPropertyListWithOffsets(objectTable, 0xFF, 0xFF, 8)));
+    assertTrue(ex.getMessage().contains("invalid object offset (255) for object 0"));
+  }
+
   @Test
   public void testGhsa39xg_OverlappingObjectsAreRejected() {
     // An array of 1,000 strings of 1,000 bytes, each of which starts 4 bytes after the previous one
